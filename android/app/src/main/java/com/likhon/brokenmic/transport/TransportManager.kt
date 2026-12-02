@@ -15,13 +15,16 @@ import com.likhon.brokenmic.data.PrefsManager
 import com.likhon.brokenmic.protocol.BmicPacket
 import com.likhon.brokenmic.protocol.ProtocolConstants
 import org.json.JSONObject
+import java.io.BufferedReader
 import java.io.InputStream
+import java.io.InputStreamReader
 import java.io.OutputStream
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
+import java.net.ServerSocket
 import java.net.Socket
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -57,16 +60,23 @@ class TransportManager(
     private val prefs: PrefsManager,
     private val onPacketFromPc: (BmicPacket) -> Unit,
     private val onHeartbeatFlags: (roleActive: Boolean, pcWantCapture: Boolean) -> Unit,
-    private val onConnectionChanged: (connected: Boolean, transport: TransportKind, pcName: String, rttMs: Double) -> Unit
+    private val onConnectionChanged: (connected: Boolean, transport: TransportKind, pcName: String, rttMs: Double) -> Unit,
+    private val onWakeSignal: () -> Unit = {}
 ) {
     private val running = AtomicBoolean(false)
     private val sendLock = Any()
+    private val wakeMonitor = Object()
     private val txSeq = AtomicInteger(0)
 
     @Volatile private var activeLink: ActiveLink? = null
     @Volatile private var readerThread: Thread? = null
     @Volatile private var managerThread: Thread? = null
+    @Volatile private var tcpWakeServer: ServerSocket? = null
+    @Volatile private var tcpWakeThread: Thread? = null
+    @Volatile private var udpWakeSocket: DatagramSocket? = null
+    @Volatile private var udpWakeThread: Thread? = null
     @Volatile private var lastRxMs: Long = 0L
+    @Volatile private var lastPcPingMs: Long = 0L
     @Volatile private var lastBleSeenMs: Long = 0L
     @Volatile private var measuredRttMs: Double = 0.0
     @Volatile private var connectedPcName: String = ""
@@ -74,7 +84,7 @@ class TransportManager(
 
     private var netCallback: ConnectivityManager.NetworkCallback? = null
 
-    val isConnected: Boolean get() = activeLink != null && (SystemClock.elapsedRealtime() - lastRxMs) < 9500L
+    val isConnected: Boolean get() = activeLink != null && (SystemClock.elapsedRealtime() - lastRxMs) < 26_000L
     val currentTransport: TransportKind get() = if (isConnected) (activeLink?.kind ?: TransportKind.NONE) else TransportKind.NONE
     val rttMs: Double get() = measuredRttMs
     val pcName: String get() = connectedPcName
@@ -85,7 +95,7 @@ class TransportManager(
             prefs.pcLanIp = lanIp
             prefs.udpPort = udpPort
         }
-        networkChangedFlag.set(true)
+        triggerImmediateReconnect()
     }
 
     @SuppressLint("MissingPermission")
@@ -106,6 +116,7 @@ class TransportManager(
     fun start() {
         if (!running.compareAndSet(false, true)) return
         registerNetworkCallback()
+        startWakeListeners()
         managerThread = Thread({ supervisorLoop() }, "BrokenMic-TransportSup").apply {
             isDaemon = true
             start()
@@ -115,6 +126,7 @@ class TransportManager(
     fun stop(reason: String = "USER_OFF") {
         if (!running.compareAndSet(true, false)) return
         unregisterNetworkCallback()
+        stopWakeListeners()
         sendPacket(
             BmicPacket.createJson(
                 ProtocolConstants.TYPE_GOODBYE,
@@ -123,13 +135,136 @@ class TransportManager(
             )
         )
         closeActiveLink()
+        synchronized(wakeMonitor) { wakeMonitor.notifyAll() }
         managerThread?.interrupt()
         managerThread = null
         onConnectionChanged(false, TransportKind.NONE, "", 0.0)
     }
 
+    /**
+     * Hardware Wake-on-Packet listeners (TCP + UDP port 48722).
+     * Even when the phone is screen-off in Deep Doze with Wake Locks=0, an incoming TCP packet
+     * triggers Qualcomm/MediaTek Wi-Fi hardware WoWLAN (IPV4_TCP_Packet wakeup host), waking the
+     * SoC out of deep suspend-to-RAM in <100ms so BrokenMic immediately reconnects and streams.
+     */
+    private fun startWakeListeners() {
+        stopWakeListeners()
+        tcpWakeThread = Thread({
+            try {
+                val srv = ServerSocket().apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(ProtocolConstants.DEFAULT_WAKE_PORT))
+                }
+                tcpWakeServer = srv
+                while (running.get() && !srv.isClosed) {
+                    val client = try { srv.accept() } catch (_: Throwable) { break }
+                    try {
+                        client.soTimeout = 400
+                        val line = BufferedReader(InputStreamReader(client.getInputStream())).readLine()?.trim() ?: ""
+                        handleWakePayload(line, client.inetAddress?.hostAddress)
+                        try {
+                            client.getOutputStream().write("OK\n".toByteArray(Charsets.UTF_8))
+                            client.getOutputStream().flush()
+                        } catch (_: Throwable) {}
+                    } catch (_: Throwable) {
+                    } finally {
+                        try { client.close() } catch (_: Throwable) {}
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.d("BrokenMic", "TCP wake listener stopped: ${t.message}")
+            }
+        }, "BrokenMic-TcpWake").apply {
+            isDaemon = true
+            start()
+        }
+
+        udpWakeThread = Thread({
+            try {
+                val sock = DatagramSocket(null).apply {
+                    reuseAddress = true
+                    bind(InetSocketAddress(ProtocolConstants.DEFAULT_WAKE_PORT))
+                }
+                udpWakeSocket = sock
+                val buf = ByteArray(512)
+                while (running.get() && !sock.isClosed) {
+                    val dp = DatagramPacket(buf, buf.size)
+                    try {
+                        sock.receive(dp)
+                        val line = String(dp.data, 0, dp.length, Charsets.UTF_8).trim()
+                        handleWakePayload(line, dp.address?.hostAddress)
+                    } catch (_: Throwable) {
+                        if (sock.isClosed || !running.get()) break
+                    }
+                }
+            } catch (t: Throwable) {
+                Log.d("BrokenMic", "UDP wake listener stopped: ${t.message}")
+            }
+        }, "BrokenMic-UdpWake").apply {
+            isDaemon = true
+            start()
+        }
+    }
+
+    private fun stopWakeListeners() {
+        try { tcpWakeServer?.close() } catch (_: Throwable) {}
+        tcpWakeServer = null
+        try { udpWakeSocket?.close() } catch (_: Throwable) {}
+        udpWakeSocket = null
+        tcpWakeThread?.interrupt()
+        tcpWakeThread = null
+        udpWakeThread?.interrupt()
+        udpWakeThread = null
+    }
+
+    private fun handleWakePayload(raw: String, sourceIp: String?) {
+        if (!raw.startsWith(ProtocolConstants.WAKE_MAGIC)) return
+        // Immediately acquire short CPU wake burst before doing any handshake I/O!
+        try { onWakeSignal() } catch (_: Throwable) {}
+
+        // Format: BMIC_WAKE:<pcIp>:<udpPort>
+        val parts = raw.split(':')
+        val advertisedIp = parts.getOrNull(1)?.trim().orEmpty().ifBlank { sourceIp.orEmpty() }
+        val advertisedPort = parts.getOrNull(2)?.trim()?.toIntOrNull()
+
+        if (advertisedIp.isNotBlank() && advertisedIp != "127.0.0.1") {
+            if (isTailscaleIpv4(advertisedIp)) {
+                prefs.pcTailscaleIp = advertisedIp
+            } else if (!advertisedIp.contains(':')) {
+                prefs.pcLanIp = advertisedIp
+            }
+        }
+        if (advertisedPort != null && advertisedPort in 1024..65535) {
+            prefs.udpPort = advertisedPort
+        }
+
+        Log.i("BrokenMic", "Hardware Wake-on-Packet received from $advertisedIp (activeLink=${activeLink?.kind})")
+        val link = activeLink
+        if (link != null) {
+            // Re-send HELLO immediately on active link so PC refreshes peer + replies HELLO_ACK(captureActive)
+            if (sendPacket(buildHello(link.kind))) {
+                synchronized(wakeMonitor) { wakeMonitor.notifyAll() }
+            } else {
+                closeActiveLink()
+                onConnectionChanged(false, TransportKind.NONE, "", 0.0)
+                triggerImmediateReconnect()
+            }
+        } else {
+            triggerImmediateReconnect()
+        }
+    }
+
+    private fun isTailscaleIpv4(ip: String): Boolean {
+        val parts = ip.split('.')
+        if (parts.size != 4) return false
+        val a = parts[0].toIntOrNull() ?: return false
+        val b = parts[1].toIntOrNull() ?: return false
+        return a == 100 && b in 64..127
+    }
+
     fun triggerImmediateReconnect() {
         networkChangedFlag.set(true)
+        synchronized(wakeMonitor) { wakeMonitor.notifyAll() }
     }
 
     fun sendPacket(packet: BmicPacket): Boolean {
@@ -146,9 +281,12 @@ class TransportManager(
                 val now = SystemClock.elapsedRealtime()
                 val link = activeLink
 
-                // Generous 9.5s timeout prevents mobile data / Wi-Fi jitter from causing false disconnects
-                if (link != null && (now - lastRxMs) > 9500L) {
-                    Log.w("BrokenMic", "Heartbeat timeout on ${link.kind}; reconnecting...")
+                // Require two-way liveness: both general RX (<24s) AND PC-originated PING/CMD (<18s)
+                // so a half-open zombie socket can NEVER stay stuck in Standby!
+                val staleRx = link != null && (now - lastRxMs) > 24_000L
+                val stalePcPing = link != null && lastPcPingMs > 0L && (now - lastPcPingMs) > 18_000L
+                if (staleRx || stalePcPing) {
+                    Log.w("BrokenMic", "Link stale on ${link?.kind} (staleRx=$staleRx, stalePcPing=$stalePcPing); re-handshaking...")
                     closeActiveLink()
                     onConnectionChanged(false, TransportKind.NONE, "", 0.0)
                 }
@@ -166,7 +304,12 @@ class TransportManager(
                 }
 
                 loopCount++
-                Thread.sleep(if (activeLink != null) 1000L else 1200L)
+                val waitMs = if (activeLink != null) 1000L else 1100L
+                synchronized(wakeMonitor) {
+                    if (running.get() && !networkChangedFlag.get()) {
+                        wakeMonitor.wait(waitMs)
+                    }
+                }
             } catch (_: InterruptedException) {
                 break
             } catch (_: Throwable) {
@@ -307,7 +450,7 @@ class TransportManager(
             .put("sampleRate", ProtocolConstants.SAMPLE_RATE)
             .put("channels", ProtocolConstants.CHANNELS)
             .put("frameMs", ProtocolConstants.FRAME_MS)
-            .put("appVersion", "1.1.0")
+            .put("appVersion", "1.3.0")
             .put("remoteMode", prefs.remoteTailscaleMode)
         val flags = if (prefs.remoteTailscaleMode) ProtocolConstants.FLAG_REMOTE else ProtocolConstants.FLAG_NONE
         return BmicPacket.createJson(ProtocolConstants.TYPE_HELLO, json, nextSeq(), flags)
@@ -435,7 +578,9 @@ class TransportManager(
     private fun promoteLink(newLink: ActiveLink, ack: BmicPacket, startReader: () -> Unit) {
         val old = activeLink
         activeLink = newLink
-        lastRxMs = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        lastRxMs = now
+        lastPcPingMs = now
         measuredRttMs = 0.0
         if (old != null && old !== newLink) {
             try { old.close() } catch (_: Throwable) {}
@@ -497,9 +642,11 @@ class TransportManager(
     }
 
     private fun handleIncoming(pkt: BmicPacket) {
-        lastRxMs = SystemClock.elapsedRealtime()
+        val now = SystemClock.elapsedRealtime()
+        lastRxMs = now
         when (pkt.type) {
             ProtocolConstants.TYPE_PING -> {
+                lastPcPingMs = now
                 sendPacket(BmicPacket.createPong(pkt.payload, nextSeq()))
                 // Self-healing: extract desired role/capture state embedded in PC's 1s heartbeat!
                 val roleActive = (pkt.flags and ProtocolConstants.FLAG_ROLE_ACTIVE) != 0
@@ -520,10 +667,18 @@ class TransportManager(
                 }
             }
             ProtocolConstants.TYPE_GOODBYE -> {
+                val reason = pkt.payloadAsJson()?.optString("reason", "") ?: ""
+                Log.i("BrokenMic", "Received GOODBYE from PC (reason='$reason'); reconnecting immediately")
                 closeActiveLink()
                 onConnectionChanged(false, TransportKind.NONE, "", 0.0)
+                if (reason.equals("REHELLO_REQUIRED", ignoreCase = true) || reason.isBlank()) {
+                    triggerImmediateReconnect()
+                }
             }
-            else -> onPacketFromPc(pkt)
+            else -> {
+                lastPcPingMs = now
+                onPacketFromPc(pkt)
+            }
         }
     }
 

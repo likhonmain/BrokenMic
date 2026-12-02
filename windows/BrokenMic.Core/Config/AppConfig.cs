@@ -20,6 +20,8 @@ public sealed class AppConfig
     public int OnDemandGraceMs { get; set; } = 1500;
     public int UdpPort { get; set; } = ProtocolConstants.DefaultUdpPort;
     public int TcpPort { get; set; } = ProtocolConstants.DefaultTcpPort;
+    public int WakePort { get; set; } = ProtocolConstants.DefaultWakePort;
+    public List<string> LastKnownPhoneIps { get; set; } = new();
     public bool EnableBleBeacon { get; set; } = true;
     public bool EnableBluetoothRfcomm { get; set; } = true;
     public bool EnableUsbAdbBridge { get; set; } = true;

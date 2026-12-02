@@ -1,6 +1,9 @@
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
 using BrokenMic.Core.Audio;
 using BrokenMic.Core.Config;
 using BrokenMic.Core.Protocol;
@@ -41,6 +44,7 @@ public sealed class TransportOrchestrator : IDisposable
 
     private readonly object _stateLock = new();
     private readonly ConcurrentDictionary<string, PeerRecord> _peers = new();
+    private readonly ConcurrentDictionary<string, System.Net.IPEndPoint> _lastKnownUdpEndpoints = new();
     private readonly UdpAudioServer _udp = new();
     private readonly TcpAudioServer _tcp = new();
     private readonly BluetoothRfcommServer _bt = new();
@@ -55,6 +59,8 @@ public sealed class TransportOrchestrator : IDisposable
     private bool _masterEnabled;
     private bool _pcMuted;
     private DateTime _captureRequestedSinceUtc = DateTime.MinValue;
+    private DateTime _lastWakePokeUtc = DateTime.MinValue;
+    private DateTime _lastIdleWakePokeUtc = DateTime.MinValue;
     private bool _stallReported;
     private string _lastError = "";
     private int _txSeq;
@@ -120,6 +126,11 @@ public sealed class TransportOrchestrator : IDisposable
 
         _audioPumpTask = Task.Run(() => AudioPumpLoop(ct), ct);
         _maintenanceTask = Task.Run(() => MaintenanceLoop(ct), ct);
+        if (_masterEnabled && _peers.IsEmpty)
+        {
+            _lastIdleWakePokeUtc = DateTime.UtcNow;
+            _ = WakeKnownPhonesAsync(ct);
+        }
         EmitTelemetry();
     }
 
@@ -165,6 +176,11 @@ public sealed class TransportOrchestrator : IDisposable
         {
             RefreshNetworkInfo();
             UpdateBleBeacon();
+            if (_peers.IsEmpty)
+            {
+                _lastIdleWakePokeUtc = DateTime.UtcNow;
+                _ = WakeKnownPhonesAsync(_cts?.Token ?? CancellationToken.None);
+            }
         }
         EmitTelemetry();
     }
@@ -252,7 +268,14 @@ public sealed class TransportOrchestrator : IDisposable
     {
         RefreshNetworkInfo();
         if (_masterEnabled)
+        {
             UpdateBleBeacon();
+            if (_peers.IsEmpty)
+            {
+                _lastIdleWakePokeUtc = DateTime.UtcNow;
+                _ = WakeKnownPhonesAsync(_cts?.Token ?? CancellationToken.None);
+            }
+        }
     }
 
     public void RefreshNetworkInfo()
@@ -301,14 +324,32 @@ public sealed class TransportOrchestrator : IDisposable
 
     private void OnWindowsMicUsageChanged(bool active, string appName)
     {
+        bool shouldPokeWake = false;
         lock (_stateLock)
         {
             _pcMicRequested = active;
             _activeWindowsApp = active ? appName : "";
             _captureRequestedSinceUtc = active ? DateTime.UtcNow : DateTime.MinValue;
             if (!active) _stallReported = false;
+            if (active)
+            {
+                if (_peers.IsEmpty)
+                {
+                    shouldPokeWake = true;
+                }
+                else if (_activeDeviceId != null && _peers.TryGetValue(_activeDeviceId, out var ap) &&
+                         (DateTime.UtcNow - ap.LastSeenUtc).TotalSeconds > 2.0)
+                {
+                    shouldPokeWake = true;
+                }
+            }
         }
         SyncCaptureCommandsToPeers(force: false);
+        if (shouldPokeWake && _masterEnabled)
+        {
+            _lastWakePokeUtc = DateTime.UtcNow;
+            _ = WakeKnownPhonesAsync(_cts?.Token ?? CancellationToken.None);
+        }
         UpdateBleBeacon();
         EmitTelemetry();
     }
@@ -346,7 +387,11 @@ public sealed class TransportOrchestrator : IDisposable
             case PacketType.AudioPcm:
             {
                 var peer = FindPeerByEndpoint(udpEp, streamSession);
-                if (peer == null) return;
+                if (peer == null)
+                {
+                    SendRehelloRequired(udpEp, streamSession);
+                    return;
+                }
                 peer.LastSeenUtc = DateTime.UtcNow;
                 peer.LastAudioPacketUtc = DateTime.UtcNow;
                 if (peer.DeviceId == _activeDeviceId)
@@ -361,8 +406,13 @@ public sealed class TransportOrchestrator : IDisposable
             case PacketType.Status:
             {
                 var peer = FindPeerByEndpoint(udpEp, streamSession);
+                if (peer == null)
+                {
+                    SendRehelloRequired(udpEp, streamSession);
+                    return;
+                }
                 var st = pkt.DeserializeJson<PhoneStatusPayload>();
-                if (peer == null || st == null) return;
+                if (st == null) return;
                 peer.LastSeenUtc = DateTime.UtcNow;
                 peer.BatteryPct = st.BatteryPct;
                 peer.EncodeUs = st.EncodeUs;
@@ -393,7 +443,15 @@ public sealed class TransportOrchestrator : IDisposable
             case PacketType.Ping:
             {
                 var peer = FindPeerByEndpoint(udpEp, streamSession);
-                if (peer != null) peer.LastSeenUtc = DateTime.UtcNow;
+                if (peer == null)
+                {
+                    // CRITICAL: Never send PONG to an unregistered/expired phone!
+                    // Replying PONG traps the phone in a zombie Standby state where the phone thinks
+                    // it's connected while Windows has dropped it from _peers.
+                    SendRehelloRequired(udpEp, streamSession);
+                    break;
+                }
+                peer.LastSeenUtc = DateTime.UtcNow;
                 var pong = BmicPacket.CreatePong(pkt.Payload, NextSeq());
                 _ = SendRawAsync(pong, udpEp, streamSession);
                 break;
@@ -465,6 +523,11 @@ public sealed class TransportOrchestrator : IDisposable
                 peer.StreamSession = streamSession;
                 peer.RttMs = 0; // reset RTT for the newly selected transport
                 upgraded = true;
+            }
+            if (udpEp != null)
+            {
+                _lastKnownUdpEndpoints[peer.DeviceId] = udpEp;
+                RememberPhoneIp(udpEp.Address);
             }
 
             // Multi-Phone Arbitration: First-Connected Wins + Preferred Primary Phone
@@ -581,6 +644,91 @@ public sealed class TransportOrchestrator : IDisposable
             _ = SendToPeerAsync(peer, pkt);
     }
 
+    private void SendRehelloRequired(System.Net.IPEndPoint? udpEp, StreamPeerSession? streamSession)
+    {
+        var pkt = BmicPacket.CreateJson(PacketType.Goodbye, new GoodbyePayload { Reason = "REHELLO_REQUIRED" }, NextSeq());
+        _ = SendRawAsync(pkt, udpEp, streamSession);
+    }
+
+    private void RememberPhoneIp(IPAddress addr)
+    {
+        if (addr.AddressFamily != AddressFamily.InterNetwork || IPAddress.IsLoopback(addr)) return;
+        string ipStr = addr.ToString();
+        if (string.IsNullOrWhiteSpace(ipStr)) return;
+        var list = Config.LastKnownPhoneIps ??= new List<string>();
+        if (list.Count > 0 && list[0].Equals(ipStr, StringComparison.Ordinal)) return;
+        list.RemoveAll(x => string.Equals(x, ipStr, StringComparison.Ordinal));
+        list.Insert(0, ipStr);
+        while (list.Count > 4) list.RemoveAt(list.Count - 1);
+        Config.Save();
+    }
+
+    private static bool IsTailscaleIpv4(IPAddress addr)
+    {
+        if (addr.AddressFamily != AddressFamily.InterNetwork) return false;
+        var b = addr.GetAddressBytes();
+        return b.Length == 4 && b[0] == 100 && b[1] >= 64 && b[1] <= 127;
+    }
+
+    private async Task WakeKnownPhonesAsync(CancellationToken ct)
+    {
+        var targets = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var ep in _lastKnownUdpEndpoints.Values)
+        {
+            if (ep.Address.AddressFamily == AddressFamily.InterNetwork)
+                targets.Add(ep.Address.ToString());
+        }
+        lock (_stateLock)
+        {
+            if (Config.LastKnownPhoneIps != null)
+            {
+                foreach (var ip in Config.LastKnownPhoneIps)
+                {
+                    if (!string.IsNullOrWhiteSpace(ip))
+                        targets.Add(ip.Trim());
+                }
+            }
+        }
+        if (targets.Count == 0) return;
+
+        var tasks = targets.Select(ip => SendWakePokeToIpAsync(ip, ct)).ToArray();
+        try { await Task.WhenAll(tasks).ConfigureAwait(false); } catch { }
+    }
+
+    private async Task SendWakePokeToIpAsync(string ipStr, CancellationToken ct)
+    {
+        if (Config.WakePort <= 0 || !IPAddress.TryParse(ipStr, out var addr)) return;
+        string advertisePcIp = IPAddress.IsLoopback(addr)
+            ? "127.0.0.1"
+            : (IsTailscaleIpv4(addr) && !string.IsNullOrWhiteSpace(CurrentTailscaleIp)
+                ? CurrentTailscaleIp
+                : CurrentLanIp);
+        string msg = $"{ProtocolConstants.WakeMagic}:{advertisePcIp}:{Config.UdpPort}\n";
+        byte[] payload = Encoding.UTF8.GetBytes(msg);
+
+        // 1. Unicast UDP wake datagram to fixed phone wake port (48722)
+        try
+        {
+            using var udp = new UdpClient(AddressFamily.InterNetwork);
+            await udp.SendAsync(payload, payload.Length, new IPEndPoint(addr, Config.WakePort)).ConfigureAwait(false);
+        }
+        catch { }
+
+        // 2. TCP hardware WoWLAN wake packet (IPV4_TCP_Packet wakes Android Wi-Fi firmware out of Deep Suspend!)
+        try
+        {
+            using var tcp = new TcpClient(AddressFamily.InterNetwork);
+            tcp.NoDelay = true;
+            using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeoutCts.CancelAfter(650);
+            await tcp.ConnectAsync(addr, Config.WakePort, timeoutCts.Token).ConfigureAwait(false);
+            var stream = tcp.GetStream();
+            await stream.WriteAsync(payload, timeoutCts.Token).ConfigureAwait(false);
+            await stream.FlushAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch { }
+    }
+
     private Task SendToPeerAsync(PeerRecord peer, BmicPacket pkt)
         => SendRawAsync(pkt, peer.UdpEndPoint, peer.StreamSession);
 
@@ -651,14 +799,15 @@ public sealed class TransportOrchestrator : IDisposable
 
                 DateTime now = DateTime.UtcNow;
 
-                // Every ~1s: ping all connected peers (embedding desired capture/role flags for self-healing!) + expire dead peers (> 8s silence)
+                // Every ~1s: ping all connected peers (embedding desired capture/role flags for self-healing!)
+                // Generous 35s peer expiry absorbs Android screen-off Wi-Fi DTIM power-save naps cleanly.
                 if (tick % 7 == 0)
                 {
                     long nowUs = Stopwatch.GetTimestamp() * 1_000_000L / Stopwatch.Frequency;
                     bool wantCap = ShouldCaptureBeActive();
                     foreach (var peer in _peers.Values.ToList())
                     {
-                        if ((now - peer.LastSeenUtc).TotalSeconds > 8.5)
+                        if ((now - peer.LastSeenUtc).TotalSeconds > 35.0)
                         {
                             RemovePeer(peer.DeviceId);
                         }
@@ -681,11 +830,17 @@ public sealed class TransportOrchestrator : IDisposable
                     if (_masterEnabled) UpdateBleBeacon();
                 }
 
-                // Continuous self-healing retry & stall alert:
-                // If PC wants audio, phone is active & not yielded/muted, yet no audio arrived for > 1.5s,
-                // keep re-sending CMD_CAPTURE(true) every 1.5s so UDP loss or transient standby ALWAYS recovers!
+                // Continuous self-healing retry & sleeping-phone hardware Wake-on-Packet:
                 if (_masterEnabled && ShouldCaptureBeActive())
                 {
+                    if (_peers.IsEmpty && (now - _lastWakePokeUtc).TotalSeconds > 2.0)
+                    {
+                        _lastWakePokeUtc = now;
+                        foreach (var ep in _lastKnownUdpEndpoints.Values)
+                            SendRehelloRequired(ep, null);
+                        _ = WakeKnownPhonesAsync(ct);
+                    }
+
                     if (_activeDeviceId != null && _peers.TryGetValue(_activeDeviceId, out var activePeer))
                     {
                         bool expectingAudio = !activePeer.IsYielded && !activePeer.IsPhoneMuted && !_pcMuted;
@@ -695,10 +850,14 @@ public sealed class TransportOrchestrator : IDisposable
                             : (now - activePeer.LastAudioPacketUtc).TotalSeconds;
                         double sinceLastCmd = (now - activePeer.LastCaptureCmdSentUtc).TotalSeconds;
 
-                        if (expectingAudio && sinceAudio > 1.5 && sinceLastCmd > 1.5)
+                        if (expectingAudio && sinceAudio > 1.0 && sinceLastCmd > 1.2)
                         {
                             activePeer.LastCaptureCmdSentUtc = now;
                             SyncCaptureCommandsToPeers(force: true);
+                            if (activePeer.UdpEndPoint != null)
+                            {
+                                _ = SendWakePokeToIpAsync(activePeer.UdpEndPoint.Address.ToString(), ct);
+                            }
                         }
 
                         if (expectingAudio && sinceReq > 2.5 && sinceAudio > 2.5 && !_stallReported)
@@ -708,6 +867,11 @@ public sealed class TransportOrchestrator : IDisposable
                             AlertRaised?.Invoke("BrokenMic Audio Stalled", _lastError);
                         }
                     }
+                }
+                else if (_masterEnabled && _peers.IsEmpty && (now - _lastIdleWakePokeUtc).TotalSeconds > 12.0)
+                {
+                    _lastIdleWakePokeUtc = now;
+                    _ = WakeKnownPhonesAsync(ct);
                 }
 
                 EmitTelemetry();

@@ -34,9 +34,55 @@ class BrokenMicHook : IXposedHookLoadPackage {
         private const val OP_RECORD_AUDIO = 27
         private const val OP_PHONE_CALL_MICROPHONE = 100
         private const val REASON_PROC_STATE_PERSISTENT = 10 // PowerExemptionManager.REASON_PROC_STATE_PERSISTENT
+        private const val SIGCONT = 18
         private val asyncExecutor = Executors.newSingleThreadExecutor { r ->
             Thread(r, "BrokenMicHook-Async").apply { isDaemon = true }
         }
+        @Volatile private var cachedTargetUid: Int = -1
+        @Volatile private var lastUidResolveMs: Long = 0L
+    }
+
+    private fun isTargetHansPkg(hansPkg: Any?): Boolean {
+        if (hansPkg == null) return false
+        return try {
+            val pkg = XposedHelpers.callMethod(hansPkg, "getPkgName") as? String
+            if (pkg == TARGET_PKG) {
+                try {
+                    val u = (XposedHelpers.callMethod(hansPkg, "getUid") as? Int) ?: -1
+                    if (u > 10000) cachedTargetUid = u
+                } catch (_: Throwable) {}
+                true
+            } else false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun isTargetUid(uid: Int): Boolean {
+        if (uid <= 10000) return false
+        if (cachedTargetUid > 10000 && uid == cachedTargetUid) return true
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (cachedTargetUid <= 10000 || (now - lastUidResolveMs) > 60_000L) {
+            lastUidResolveMs = now
+            var resolved = -1
+            try {
+                val atCls = XposedHelpers.findClassIfExists("android.app.ActivityThread", null)
+                val at = atCls?.let { XposedHelpers.callStaticMethod(it, "currentActivityThread") }
+                val sysCtx = at?.let { XposedHelpers.callMethod(it, "getSystemContext") as? android.content.Context }
+                resolved = sysCtx?.packageManager?.getPackageUid(TARGET_PKG, 0) ?: -1
+            } catch (_: Throwable) {}
+            if (resolved <= 10000) {
+                try {
+                    val agCls = XposedHelpers.findClassIfExists("android.app.AppGlobals", null)
+                    val pm = agCls?.let { XposedHelpers.callStaticMethod(it, "getPackageManager") }
+                    if (pm != null) {
+                        resolved = (XposedHelpers.callMethod(pm, "getPackageUid", TARGET_PKG, 0L, 0) as? Int) ?: -1
+                    }
+                } catch (_: Throwable) {}
+            }
+            if (resolved > 10000) cachedTargetUid = resolved
+        }
+        return cachedTargetUid > 10000 && uid == cachedTargetUid
     }
 
     private fun isMicOp(code: Int): Boolean =
@@ -224,39 +270,146 @@ class BrokenMicHook : IXposedHookLoadPackage {
     }
 
     /**
-     * Prevents OxygenOS / ColorOS (OplusHansManager / OFreezer) AND AOSP CachedAppOptimizer
-     * from cgroup-freezing com.likhon.brokenmic when the screen turns off in Standby.
-     * Without this, OxygenOS freezes BrokenMic immediately on SM_EVENT_LCD_OFF_UNIFIED_FREEZE,
-     * causing PC On-Demand CMD_CAPTURE wakeups to be dropped until the user manually toggles the app.
+     * Prevents OxygenOS / ColorOS (HansCGroup / OplusHansManager / OplusHansImportance /
+     * OplusHansProcessFreeze / OplusProxyWakeLock / OplusPartialWakeLockCheck / HansAppStateMachine)
+     * AND AOSP CachedAppOptimizer from cgroup-v2-freezing com.likhon.brokenmic or proxying/dropping
+     * its WakeLocks when the screen turns off in Standby or Deep Doze.
      */
     private fun hookFreezerExemption(cl: ClassLoader) {
-        // 1) OxygenOS / ColorOS OplusHansManager + HansAppStateMachine + OplusHansRestriction
+        // 1) OxygenOS / ColorOS bottom cgroup v2 freezer gate: HansCGroup
+        try {
+            val hansCGroup = XposedHelpers.findClassIfExists("com.android.server.hans.freeze.HansCGroup", cl)
+            if (hansCGroup != null) {
+                XposedBridge.hookAllMethods(hansCGroup, "hansFreezeLocked", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            val a0 = param.args.firstOrNull() ?: return
+                            val isTarget = when (a0) {
+                                is Int -> isTargetUid(a0) || (param.args.getOrNull(1) == TARGET_PKG)
+                                else -> isTargetHansPkg(a0)
+                            }
+                            if (isTarget) param.result = false
+                        } catch (_: Throwable) {}
+                    }
+                })
+                XposedBridge.hookAllMethods(hansCGroup, "freezeByCgroupV2", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            if (isTargetHansPkg(param.args.firstOrNull())) param.result = false
+                        } catch (_: Throwable) {}
+                    }
+                })
+                XposedBridge.hookAllMethods(hansCGroup, "sendHansSignal", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            val sig = (param.args.getOrNull(1) as? Int) ?: return
+                            if (sig != SIGCONT && isTargetHansPkg(param.args.firstOrNull())) {
+                                param.result = false
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                })
+                XposedBridge.log("BrokenMicHook: HansCGroup cgroup-v2 anti-freeze hooks active")
+            }
+        } catch (t: Throwable) {
+            XposedBridge.log("BrokenMicHook: HansCGroup hook skipped: $t")
+        }
+
+        // 2) OxygenOS / ColorOS OplusHansImportance
+        try {
+            val hansImp = XposedHelpers.findClassIfExists("com.android.server.hans.OplusHansImportance", cl)
+            if (hansImp != null) {
+                for (m in listOf("isImportantPkg", "isHansImportantCase", "isHansImportantCaseLocked", "isExemptFreezeImApp")) {
+                    XposedBridge.hookAllMethods(hansImp, m, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            try {
+                                if (isTargetHansPkg(param.args.firstOrNull())) param.result = true
+                            } catch (_: Throwable) {}
+                        }
+                    })
+                }
+                XposedBridge.log("BrokenMicHook: OplusHansImportance hooks active")
+            }
+        } catch (t: Throwable) {
+            XposedBridge.log("BrokenMicHook: OplusHansImportance hook skipped: $t")
+        }
+
+        // 3) OxygenOS / ColorOS OplusHansManager + HansAppStateMachine + OplusHansRestriction + ProcessFreeze
         try {
             val hansMgr = XposedHelpers.findClassIfExists("com.android.server.am.OplusHansManager", cl)
             if (hansMgr != null) {
                 XposedBridge.hookAllMethods(hansMgr, "isImportant", object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         try {
-                            val hansPkg = param.args.firstOrNull() ?: return
-                            val pkg = XposedHelpers.callMethod(hansPkg, "getPkgName") as? String
-                            if (pkg == TARGET_PKG) {
-                                param.result = true
-                            }
+                            if (isTargetHansPkg(param.args.firstOrNull())) param.result = true
                         } catch (_: Throwable) {}
                     }
                 })
-
-                XposedBridge.hookAllMethods(hansMgr, "inCachedFreezeWhiteList", object : XC_MethodHook() {
+                XposedBridge.hookAllMethods(hansMgr, "tryProxyWakeLock", object : XC_MethodHook() {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         try {
-                            if (param.args.any { it == TARGET_PKG }) {
-                                param.result = true
-                            }
+                            if (isTargetHansPkg(param.args.firstOrNull())) param.result = false
                         } catch (_: Throwable) {}
                     }
                 })
+                XposedBridge.hookAllMethods(hansMgr, "hansFreeze", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            val uid = (param.args.firstOrNull() as? Int) ?: return
+                            if (isTargetUid(uid)) param.result = false
+                        } catch (_: Throwable) {}
+                    }
+                })
+                for (voidMethod in listOf("hansFreezeByViaSm", "enterSuperFreeze")) {
+                    XposedBridge.hookAllMethods(hansMgr, voidMethod, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            try {
+                                val uid = (param.args.firstOrNull() as? Int) ?: return
+                                if (isTargetUid(uid)) param.result = null
+                            } catch (_: Throwable) {}
+                        }
+                    })
+                }
+                for (wlMethod in listOf("inCachedFreezeWhiteList", "isOnDeviceIdleWhitelist")) {
+                    XposedBridge.hookAllMethods(hansMgr, wlMethod, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            try {
+                                if (param.args.any { it == TARGET_PKG } ||
+                                    ((param.args.firstOrNull() as? Int)?.let { isTargetUid(it) } == true)) {
+                                    param.result = true
+                                }
+                            } catch (_: Throwable) {}
+                        }
+                    })
+                }
+                XposedBridge.log("BrokenMicHook: OplusHansManager anti-freeze & anti-wakelock-proxy hooks active")
+            }
 
-                XposedBridge.log("BrokenMicHook: OplusHansManager anti-freeze hooks active")
+            val procFrz = XposedHelpers.findClassIfExists("com.android.server.am.OplusHansProcessFreeze", cl)
+            if (procFrz != null) {
+                for (m in listOf("freezeProcess", "retryFreezeProcess")) {
+                    XposedBridge.hookAllMethods(procFrz, m, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            try {
+                                val uid = (param.args.firstOrNull() as? Int) ?: return
+                                if (isTargetUid(uid)) param.result = null
+                            } catch (_: Throwable) {}
+                        }
+                    })
+                }
+                XposedBridge.log("BrokenMicHook: OplusHansProcessFreeze anti-freeze hooks active")
+            }
+
+            val frzMgrSvc = XposedHelpers.findClassIfExists("com.android.server.hans.OplusHansFreezeManagerService", cl)
+            if (frzMgrSvc != null) {
+                XposedBridge.hookAllMethods(frzMgrSvc, "isExemptedFromBgRestriction", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            val uid = (param.args.firstOrNull() as? Int) ?: return
+                            if (isTargetUid(uid)) param.result = true
+                        } catch (_: Throwable) {}
+                    }
+                })
             }
 
             val hansSm = XposedHelpers.findClassIfExists("com.android.server.hans.states.HansAppStateMachine", cl)
@@ -265,46 +418,120 @@ class BrokenMicHook : IXposedHookLoadPackage {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         try {
                             val hansPkg = XposedHelpers.getObjectField(param.thisObject, "mHansPkg") ?: return
-                            val pkg = XposedHelpers.callMethod(hansPkg, "getPkgName") as? String
-                            if (pkg == TARGET_PKG) {
-                                param.result = true
-                            }
+                            if (isTargetHansPkg(hansPkg)) param.result = true
                         } catch (_: Throwable) {}
                     }
                 })
 
-                XposedBridge.hookAllMethods(hansSm, "forceEnterFrozen", object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        try {
-                            val hansPkg = XposedHelpers.getObjectField(param.thisObject, "mHansPkg") ?: return
-                            val pkg = XposedHelpers.callMethod(hansPkg, "getPkgName") as? String
-                            if (pkg == TARGET_PKG) {
-                                param.result = null
-                            }
-                        } catch (_: Throwable) {}
-                    }
-                })
+                for (m in listOf("forceEnterFrozen", "forceTransitionRtoMnoImp")) {
+                    XposedBridge.hookAllMethods(hansSm, m, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            try {
+                                val hansPkg = XposedHelpers.getObjectField(param.thisObject, "mHansPkg") ?: return
+                                if (isTargetHansPkg(hansPkg)) param.result = null
+                            } catch (_: Throwable) {}
+                        }
+                    })
+                }
 
                 XposedBridge.log("BrokenMicHook: HansAppStateMachine LcdOff anti-freeze hooks active")
             }
 
             val hansRes = XposedHelpers.findClassIfExists("com.android.server.hans.OplusHansRestriction", cl)
             if (hansRes != null) {
-                XposedBridge.hookAllMethods(hansRes, "isInDozeAndWhiteApp", object : XC_MethodHook() {
-                    override fun beforeHookedMethod(param: MethodHookParam) {
-                        try {
-                            if (param.args.any { it == TARGET_PKG }) {
-                                param.result = true
-                            }
-                        } catch (_: Throwable) {}
-                    }
-                })
+                for (m in listOf("isInDozeAndWhiteApp", "isAllowNet")) {
+                    XposedBridge.hookAllMethods(hansRes, m, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            try {
+                                if (param.args.any { it == TARGET_PKG } ||
+                                    ((param.args.firstOrNull() as? Int)?.let { isTargetUid(it) } == true)) {
+                                    param.result = true
+                                }
+                            } catch (_: Throwable) {}
+                        }
+                    })
+                }
             }
         } catch (t: Throwable) {
             XposedBridge.log("BrokenMicHook: OplusHans anti-freeze hook skipped: $t")
         }
 
-        // 2) AOSP / Custom ROM CachedAppOptimizer (e.g. POCO X3 Pro / Project Infinity X)
+        // 4) OxygenOS / ColorOS OplusProxyWakeLock & OplusPartialWakeLockCheck (never strip BrokenMic WakeLocks!)
+        try {
+            val proxyWl = XposedHelpers.findClassIfExists("com.android.server.power.OplusProxyWakeLock", cl)
+            if (proxyWl != null) {
+                XposedBridge.hookAllMethods(proxyWl, "acquireProxyWakeLock", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            if (param.args.any { it == TARGET_PKG }) param.result = false
+                        } catch (_: Throwable) {}
+                    }
+                })
+                XposedBridge.hookAllMethods(proxyWl, "proxyWakeLock", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            // Only hook void proxyWakeLock(int uid, int pid, String pkgName, boolean proxy) when proxy==true
+                            if (param.args.size == 4 && param.args[3] == true) {
+                                val uid = (param.args[0] as? Int) ?: -1
+                                val pkg = param.args[2] as? String
+                                if (pkg == TARGET_PKG || isTargetUid(uid)) {
+                                    param.result = null
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                })
+                XposedBridge.hookAllMethods(proxyWl, "createOrupdateWakeLockInfo", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            // createOrupdateWakeLockInfo(int uid, String pkg, boolean ..., int state) -> block UID_FROZEN (1)
+                            val uid = (param.args.getOrNull(0) as? Int) ?: -1
+                            val pkg = param.args.getOrNull(1) as? String
+                            val state = (param.args.getOrNull(3) as? Int) ?: 0
+                            if (state == 1 && (pkg == TARGET_PKG || isTargetUid(uid))) {
+                                param.result = null
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                })
+                for (m in listOf("forceReleaseWakeLocksByPidUid", "froceReleaseWakeLockWithoutWorkSource")) {
+                    XposedBridge.hookAllMethods(proxyWl, m, object : XC_MethodHook() {
+                        override fun beforeHookedMethod(param: MethodHookParam) {
+                            try {
+                                val uid = (param.args.getOrNull(1) as? Int) ?: return
+                                if (isTargetUid(uid)) param.result = null
+                            } catch (_: Throwable) {}
+                        }
+                    })
+                }
+                XposedBridge.log("BrokenMicHook: OplusProxyWakeLock protection hooks active")
+            }
+
+            val partialChk = XposedHelpers.findClassIfExists("com.android.server.power.OplusPartialWakeLockCheck", cl)
+            if (partialChk != null) {
+                XposedBridge.hookAllMethods(partialChk, "ignoreCheck", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            val wl = param.args.firstOrNull() ?: return
+                            val pkg = XposedHelpers.getObjectField(wl, "mPackageName") as? String
+                            if (pkg == TARGET_PKG) param.result = true
+                        } catch (_: Throwable) {}
+                    }
+                })
+                XposedBridge.hookAllMethods(partialChk, "confirmWakelockRelease", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            if (param.args.firstOrNull() == TARGET_PKG) param.result = null
+                        } catch (_: Throwable) {}
+                    }
+                })
+                XposedBridge.log("BrokenMicHook: OplusPartialWakeLockCheck exemption hooks active")
+            }
+        } catch (t: Throwable) {
+            XposedBridge.log("BrokenMicHook: OplusProxyWakeLock hook skipped: $t")
+        }
+
+        // 5) AOSP / Custom ROM CachedAppOptimizer (e.g. POCO X3 Pro / Project Infinity X)
         try {
             val optCls = XposedHelpers.findClassIfExists("com.android.server.am.CachedAppOptimizer", cl)
             if (optCls != null) {

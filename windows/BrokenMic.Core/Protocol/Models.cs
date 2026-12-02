@@ -181,12 +181,14 @@ public static class ProtocolConstants
     public const int DefaultDiscoveryPort = 48719;
     public const int DefaultUdpPort = 48720;
     public const int DefaultTcpPort = 48721;
+    public const int DefaultWakePort = 48722;
     public const int SampleRate = 48000;
     public const int Channels = 1;
     public const int FrameMs = 20;
     public const int FrameSamples = SampleRate * FrameMs / 1000; // 960
     public const ushort BleCompanyId = 0xFFFF;
     public const string DiscoveryMagic = "BMIC_DISCOVER_V1";
+    public const string WakeMagic = "BMIC_WAKE";
     public static readonly Guid RfcommServiceUuid = new("7b424d49-4300-4e45-5400-42524f4b454e");
 
     public static TransportKind ParseTransport(string? s) => (s ?? "").ToUpperInvariant() switch

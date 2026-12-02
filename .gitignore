@@ -1,9 +1,11 @@
-# Build outputs
+# Build outputs & local release artifacts
+release/
 windows/**/bin/
 windows/**/obj/
 windows/.nupkg-cache/
 windows/NuGet.Config
 android/.gradle/
+android/.kotlin/
 android/build/
 android/app/build/
 android/local.properties

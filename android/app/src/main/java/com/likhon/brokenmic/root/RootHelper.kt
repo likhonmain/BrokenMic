@@ -24,16 +24,19 @@ object RootHelper {
             "cmd appops set $packageName RUN_ANY_IN_BACKGROUND allow",
             "cmd appops set $packageName SYSTEM_ALERT_WINDOW allow",
             "cmd appops set $packageName RECORD_AUDIO allow",
+            "cmd appops set --uid $packageName RECORD_AUDIO allow",
             "cmd appops set $packageName WAKE_LOCK allow",
+            "cmd appops set --uid $packageName WAKE_LOCK allow",
             "am set-standby-bucket $packageName active",
             "if [ -f /data/oplus/os/battery/allow_prohibit_app.xml ] && ! grep -q '$packageName' /data/oplus/os/battery/allow_prohibit_app.xml; then sed -i 's|</gs>|<allow>$packageName</allow></gs>|' /data/oplus/os/battery/allow_prohibit_app.xml; fi",
-            "if [ -f /data/oplus/os/battery/not_restrict.xml ] && ! grep -q '$packageName' /data/oplus/os/battery/not_restrict.xml; then sed -i 's|</gs>|<p att=\"$packageName\" /></gs>|' /data/oplus/os/battery/not_restrict.xml; fi",
+            "for f in /data/oplus/os/battery/not_restrict.xml /data/oplus/os/battery/notify_whitelist.xml /data/oplus/os/battery/startinfo_white.xml; do if [ -f \"\$f\" ] && ! grep -q '$packageName' \"\$f\"; then sed -i 's|</gs>|<p att=\"$packageName\" /></gs>|' \"\$f\"; fi; done",
+            "UID=\$(stat -c %u /data/data/$packageName 2>/dev/null); if [ -n \"\$UID\" ] && [ -f \"/sys/fs/cgroup/apps/uid_\$UID/cgroup.freeze\" ]; then echo 0 > \"/sys/fs/cgroup/apps/uid_\$UID/cgroup.freeze\"; fi",
             "pm grant $packageName android.permission.RECORD_AUDIO 2>/dev/null || true",
             "pm grant $packageName android.permission.POST_NOTIFICATIONS 2>/dev/null || true",
             "pm grant $packageName android.permission.BLUETOOTH_CONNECT 2>/dev/null || true",
             "pm grant $packageName android.permission.BLUETOOTH_SCAN 2>/dev/null || true",
             "pm grant $packageName android.permission.READ_PHONE_STATE 2>/dev/null || true"
-        ).joinToString(" && ")
+        ).joinToString(" ; ")
         return runSu(cmds)
     }
 

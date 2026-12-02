@@ -259,6 +259,92 @@ public class OrchestratorTests
         Assert.True(sawHeartbeatFlags, "PC 1s PING heartbeat did not carry RoleActive | PcWantCapture flags!");
     }
 
+    [Fact]
+    public async Task ExpiredPeerPing_TriggersRehelloInsteadOfZombiePong()
+    {
+        var cfg = new AppConfig
+        {
+            MasterEnabled = true,
+            CaptureMode = CaptureMode.AlwaysActive,
+            UdpPort = 49140,
+            TcpPort = 49141,
+            EnableBleBeacon = false,
+            EnableBluetoothRfcomm = false,
+            EnableUsbAdbBridge = false,
+            EnableLanDiscovery = false
+        };
+
+        using var orch = new TransportOrchestrator(cfg);
+        await orch.StartAsync(headless: true);
+        var serverEp = new IPEndPoint(IPAddress.Loopback, cfg.UdpPort);
+
+        // Simulate a phone waking from screen-off sleep whose session expired on PC (not in _peers)
+        using var phoneSock = new UdpClient(0);
+        var ping = BmicPacket.CreatePing(123456L, seq: 1).Serialize();
+        await phoneSock.SendAsync(ping, ping.Length, serverEp);
+
+        var replyRaw = await ReceiveWithTimeoutAsync(phoneSock, 2000);
+        Assert.True(BmicPacket.TryParse(replyRaw, out var reply) && reply != null);
+        // MUST NOT be Pong (which would keep phone trapped in zombie Standby forever!)
+        Assert.Equal(PacketType.Goodbye, reply!.Type);
+        var gb = reply.DeserializeJson<GoodbyePayload>();
+        Assert.NotNull(gb);
+        Assert.Equal("REHELLO_REQUIRED", gb!.Reason);
+
+        // Once phone immediately re-handshakes with HELLO, PC accepts and activates capture!
+        var hello = BmicPacket.CreateJson(PacketType.Hello, new HelloPayload
+        {
+            DeviceId = "phone-rehello",
+            DeviceName = "OnePlus 15",
+            Transport = "LAN",
+            Codec = "OPUS"
+        }, seq: 2).Serialize();
+        await phoneSock.SendAsync(hello, hello.Length, serverEp);
+
+        var ackRaw = await ReceiveWithTimeoutAsync(phoneSock, 2000);
+        Assert.True(BmicPacket.TryParse(ackRaw, out var ack) && ack != null);
+        Assert.Equal(PacketType.HelloAck, ack!.Type);
+        var ackJson = ack.DeserializeJson<HelloAckPayload>();
+        Assert.NotNull(ackJson);
+        Assert.Equal("ACTIVE", ackJson!.Role);
+        Assert.True(ackJson.CaptureActive);
+        _out.WriteLine("Zombie PING/PONG deadlock eliminated: unregistered PING received REHELLO_REQUIRED and recovered immediately!");
+    }
+
+    [Fact]
+    public async Task HardwareWakePoke_SendsTcpWakePacketToKnownSleepingPhone()
+    {
+        using var phoneWakeListener = new TcpListener(IPAddress.Loopback, 0);
+        phoneWakeListener.Start();
+        int wakePort = ((IPEndPoint)phoneWakeListener.LocalEndpoint).Port;
+
+        var cfg = new AppConfig
+        {
+            MasterEnabled = true,
+            CaptureMode = CaptureMode.AlwaysActive,
+            UdpPort = 49150,
+            TcpPort = 49151,
+            WakePort = wakePort,
+            LastKnownPhoneIps = new List<string> { "127.0.0.1" },
+            EnableBleBeacon = false,
+            EnableBluetoothRfcomm = false,
+            EnableUsbAdbBridge = false,
+            EnableLanDiscovery = false
+        };
+
+        using var orch = new TransportOrchestrator(cfg);
+        await orch.StartAsync(headless: true);
+
+        using var acceptCts = new CancellationTokenSource(3000);
+        using var accepted = await phoneWakeListener.AcceptTcpClientAsync(acceptCts.Token);
+        using var reader = new StreamReader(accepted.GetStream());
+        string? line = await reader.ReadLineAsync(acceptCts.Token);
+
+        Assert.NotNull(line);
+        Assert.StartsWith($"{ProtocolConstants.WakeMagic}:127.0.0.1:{cfg.UdpPort}", line);
+        _out.WriteLine($"TCP hardware wake packet verified: '{line}'");
+    }
+
     private static async Task<byte[]> ReceiveWithTimeoutAsync(UdpClient udp, int timeoutMs)
     {
         using var cts = new CancellationTokenSource(timeoutMs);

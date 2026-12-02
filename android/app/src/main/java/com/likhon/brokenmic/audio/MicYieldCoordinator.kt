@@ -54,8 +54,9 @@ class MicYieldCoordinator(
     private val staleYieldWatchdog = object : Runnable {
         override fun run() {
             if (!running.get()) return
+            refreshSystemCallState()
             if (activeCompetingApps.isNotEmpty() && !inCallOrComm) {
-                val cutoff = System.currentTimeMillis() - 120_000L
+                val cutoff = System.currentTimeMillis() - 15_000L
                 val anyActiveRec = try {
                     audioManager.activeRecordingConfigurations.isNotEmpty()
                 } catch (_: Throwable) { true }
@@ -65,7 +66,49 @@ class MicYieldCoordinator(
                     }
                 }
             }
-            mainHandler.postDelayed(this, 5000L)
+            mainHandler.postDelayed(this, 3000L)
+        }
+    }
+
+    /**
+     * Re-polls live AudioManager mode, TelephonyManager call state, and recording silence flags.
+     * Prevents BrokenMic from staying permanently stuck in "Paused (Phone / VoIP Call)" if a
+     * call ended while the OS proxied or dropped async Binder mode/telephony callbacks.
+     */
+    fun refreshSystemCallState() {
+        var changed = false
+        try {
+            val mode = audioManager.mode
+            val modeBusy = (mode == AudioManager.MODE_IN_CALL
+                    || mode == AudioManager.MODE_RINGTONE
+                    || mode == AudioManager.MODE_IN_COMMUNICATION)
+            var telBusy = false
+            try {
+                @Suppress("DEPRECATION")
+                val cs = telephonyManager?.callState ?: TelephonyManager.CALL_STATE_IDLE
+                telBusy = cs != TelephonyManager.CALL_STATE_IDLE
+            } catch (_: Throwable) {}
+
+            val liveInCall = modeBusy || telBusy
+            if (liveInCall != inCallOrComm) {
+                inCallOrComm = liveInCall
+                if (liveInCall) onImmediateRelease()
+                changed = true
+            }
+        } catch (_: Throwable) {}
+
+        if (silencedByFramework) {
+            val stillSilenced = try {
+                audioManager.activeRecordingConfigurations.any { it.isClientSilenced }
+            } catch (_: Throwable) { false }
+            if (!stillSilenced) {
+                silencedByFramework = false
+                changed = true
+            }
+        }
+
+        if (changed) {
+            reevaluateYieldState()
         }
     }
 
@@ -141,7 +184,8 @@ class MicYieldCoordinator(
             isDaemon = true
             start()
         }
-        mainHandler.postDelayed(staleYieldWatchdog, 5000L)
+        refreshSystemCallState()
+        mainHandler.postDelayed(staleYieldWatchdog, 3000L)
     }
 
     fun stop() {

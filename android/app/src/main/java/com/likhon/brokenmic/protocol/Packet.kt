@@ -16,6 +16,7 @@ object ProtocolConstants {
     const val DEFAULT_DISCOVERY_PORT = 48719
     const val DEFAULT_UDP_PORT = 48720
     const val DEFAULT_TCP_PORT = 48721
+    const val DEFAULT_WAKE_PORT = 48722
     const val YIELD_IPC_PORT = 48799
 
     const val SAMPLE_RATE = 48000
@@ -25,6 +26,7 @@ object ProtocolConstants {
 
     const val BLE_COMPANY_ID = 0xFFFF
     const val DISCOVERY_MAGIC = "BMIC_DISCOVER_V1"
+    const val WAKE_MAGIC = "BMIC_WAKE"
     val RFCOMM_SERVICE_UUID: UUID = UUID.fromString("7b424d49-4300-4e45-5400-42524f4b454e")
 
     const val TYPE_HELLO: Byte = 1

@@ -23,6 +23,7 @@ import com.likhon.brokenmic.ble.BleBeaconScanner
 import com.likhon.brokenmic.data.PrefsManager
 import com.likhon.brokenmic.protocol.BmicPacket
 import com.likhon.brokenmic.protocol.ProtocolConstants
+import com.likhon.brokenmic.root.RootHelper
 import com.likhon.brokenmic.transport.TransportKind
 import com.likhon.brokenmic.transport.TransportManager
 import com.likhon.brokenmic.ui.MainActivity
@@ -73,7 +74,10 @@ class BrokenMicService : Service() {
     private lateinit var overlayPill: LiveOverlayPill
 
     private var wakeLock: PowerManager.WakeLock? = null
+    private var standbyWakeLock: PowerManager.WakeLock? = null
+    private var wakeBurstLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
+    @Volatile private var rootOptAppliedThisRun = false
 
     private val captureLock = Any()
     @Volatile private var pcWantsCapture = false
@@ -149,6 +153,9 @@ class BrokenMicService : Service() {
                 val stateChanged = (assignedRole != newRole) || (pcWantsCapture != wantCapture)
                 assignedRole = newRole
                 pcWantsCapture = wantCapture
+                if (wantCapture && yieldCoordinator.isYielded()) {
+                    yieldCoordinator.refreshSystemCallState()
+                }
                 val shouldBeStreaming = prefs.masterEnabled && roleActive && wantCapture && !yieldCoordinator.isYielded()
                 if (stateChanged || (shouldBeStreaming && !captureEngine.isCapturing)) {
                     updateState { copy(role = assignedRole, pcRequestedCapture = pcWantsCapture) }
@@ -157,7 +164,13 @@ class BrokenMicService : Service() {
                 }
             },
             onConnectionChanged = { connected, transport, pcName, rtt ->
-                if (!connected) {
+                if (connected && prefs.masterEnabled) {
+                    // Hold lightweight Standby PARTIAL_WAKE_LOCK strictly while linked to PC
+                    // so Android never suspends UDP heartbeat/CMD_CAPTURE when the screen turns off.
+                    // Released immediately whenever disconnected (away from room) -> 0% remote drain!
+                    acquireStandbyWakeLock()
+                } else {
+                    releaseStandbyWakeLock()
                     pcWantsCapture = false
                     assignedRole = "STANDBY"
                     applyEffectiveCaptureState()
@@ -172,6 +185,9 @@ class BrokenMicService : Service() {
                     )
                 }
                 refreshNotification(force = false)
+            },
+            onWakeSignal = {
+                acquireWakeBurst(12_000L)
             }
         )
     }
@@ -191,6 +207,7 @@ class BrokenMicService : Service() {
                     stopSelf()
                     return START_NOT_STICKY
                 }
+                acquireWakeBurst(12_000L)
                 startStandbyForeground()
                 val lanIp = intent.getStringExtra("lanIp") ?: ""
                 val udpPort = intent.getIntExtra("udpPort", ProtocolConstants.DEFAULT_UDP_PORT)
@@ -222,6 +239,19 @@ class BrokenMicService : Service() {
         yieldCoordinator.start()
         BleBeaconScanner.startPassiveScan(this)
         transportManager.start()
+        if (!rootOptAppliedThisRun) {
+            rootOptAppliedThisRun = true
+            Thread({
+                try {
+                    if (RootHelper.isRootAvailable()) {
+                        RootHelper.applyRootOptimizations(packageName)
+                    }
+                } catch (_: Throwable) {}
+            }, "BrokenMic-RootOpt").apply {
+                isDaemon = true
+                start()
+            }
+        }
         updateState {
             copy(
                 masterOn = true,
@@ -239,6 +269,8 @@ class BrokenMicService : Service() {
         assignedRole = "STANDBY"
         captureEngine.stopAndReleaseSync()
         releaseStreamLocks()
+        releaseStandbyWakeLock()
+        releaseWakeBurst()
         overlayPill.hide()
         BleBeaconScanner.stopPassiveScan(this)
         transportManager.stop("USER_OFF")
@@ -269,6 +301,9 @@ class BrokenMicService : Service() {
                 assignedRole = j.optString("role", "ACTIVE")
                 pcWantsCapture = j.optBoolean("captureActive", false)
                 pcCaptureReason = ""
+                if (pcWantsCapture && yieldCoordinator.isYielded()) {
+                    yieldCoordinator.refreshSystemCallState()
+                }
                 updateState { copy(role = assignedRole, pcRequestedCapture = pcWantsCapture) }
                 applyEffectiveCaptureState()
                 pushPhoneStatus(captureEngine.lastEncodeUs)
@@ -278,6 +313,9 @@ class BrokenMicService : Service() {
                 assignedRole = j.optString("role", assignedRole)
                 pcWantsCapture = j.optBoolean("capture", false)
                 pcCaptureReason = j.optString("reason", "")
+                if (pcWantsCapture && yieldCoordinator.isYielded()) {
+                    yieldCoordinator.refreshSystemCallState()
+                }
                 updateState { copy(role = assignedRole, pcRequestedCapture = pcWantsCapture) }
                 applyEffectiveCaptureState()
                 pushPhoneStatus(captureEngine.lastEncodeUs)
@@ -371,6 +409,38 @@ class BrokenMicService : Service() {
 
     private fun demoteToStandbyForeground() {
         startStandbyForeground()
+    }
+
+    private fun acquireStandbyWakeLock() {
+        try {
+            if (standbyWakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                standbyWakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BrokenMic::StandbyLinkLock").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            standbyWakeLock?.acquire(12 * 60 * 60 * 1000L)
+        } catch (_: Throwable) {}
+    }
+
+    private fun releaseStandbyWakeLock() {
+        try { if (standbyWakeLock?.isHeld == true) standbyWakeLock?.release() } catch (_: Throwable) {}
+    }
+
+    private fun acquireWakeBurst(durationMs: Long) {
+        try {
+            if (wakeBurstLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeBurstLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BrokenMic::WakeBurst").apply {
+                    setReferenceCounted(false)
+                }
+            }
+            wakeBurstLock?.acquire(durationMs)
+        } catch (_: Throwable) {}
+    }
+
+    private fun releaseWakeBurst() {
+        try { if (wakeBurstLock?.isHeld == true) wakeBurstLock?.release() } catch (_: Throwable) {}
     }
 
     private fun acquireStreamLocks() {
@@ -525,6 +595,8 @@ class BrokenMicService : Service() {
     override fun onDestroy() {
         captureEngine.stopAndReleaseSync()
         releaseStreamLocks()
+        releaseStandbyWakeLock()
+        releaseWakeBurst()
         overlayPill.hide()
         transportManager.stop("SERVICE_DESTROY")
         yieldCoordinator.stop()
