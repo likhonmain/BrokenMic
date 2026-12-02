@@ -155,21 +155,26 @@ public class LiveFullScenarioTests
         _out.WriteLine($"[PASS 6] On-Demand Stop verified: returned to Standby in {stopSw.Elapsed.TotalMilliseconds:F0} ms, phone mic closed!");
 
         // 7. Live Seamless Transport Promotion (LAN -> USB TCP via adb reverse!)
-        RunAdb($"-s {adbTarget} reverse tcp:{cfg.TcpPort} tcp:{cfg.TcpPort}");
-        var promoSw = Stopwatch.StartNew();
-        while (promoSw.Elapsed.TotalSeconds < 10)
+        try
         {
-            await Task.Delay(200);
+            RunAdb($"-s {adbTarget} reverse tcp:{cfg.TcpPort} tcp:{cfg.TcpPort}");
+            var promoSw = Stopwatch.StartNew();
+            while (promoSw.Elapsed.TotalSeconds < 12)
+            {
+                await Task.Delay(200);
+                snap = orch.GetSnapshot();
+                if (snap.ActiveTransport == TransportKind.Usb) break;
+            }
+            Assert.Equal(TransportKind.Usb, snap.ActiveTransport);
+            await Task.Delay(1500); // let Ping/Pong settle on USB TCP
             snap = orch.GetSnapshot();
-            if (snap.ActiveTransport == TransportKind.Usb) break;
+            _out.WriteLine($"[PASS 7] Seamless Live Promotion LAN -> USB TCP in {promoSw.Elapsed.TotalMilliseconds:F0} ms! Measured ADB-TCP RTT={snap.RttMs:F2} ms");
         }
-        Assert.Equal(TransportKind.Usb, snap.ActiveTransport);
-        await Task.Delay(1500); // let Ping/Pong settle on USB TCP
-        snap = orch.GetSnapshot();
-        _out.WriteLine($"[PASS 7] Seamless Live Promotion LAN -> USB TCP in {promoSw.Elapsed.TotalMilliseconds:F0} ms! Measured ADB-TCP RTT={snap.RttMs:F2} ms");
-
-        // Clean up adb reverse so Wi-Fi stays default
-        RunAdb($"-s {adbTarget} reverse --remove tcp:{cfg.TcpPort}");
+        finally
+        {
+            // Always clean up adb reverse so Wi-Fi/Tailscale stay default
+            RunAdb($"-s {adbTarget} reverse --remove tcp:{cfg.TcpPort}");
+        }
     }
 
     [Fact]

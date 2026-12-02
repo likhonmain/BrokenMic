@@ -9,6 +9,7 @@ namespace BrokenMic.App;
 public sealed class TrayController : IDisposable
 {
     private readonly TransportOrchestrator _orchestrator;
+    private readonly Action _toggleDashboard;
     private readonly Action _showDashboard;
     private readonly Action _exitApp;
     private readonly NotifyIcon _notifyIcon;
@@ -20,20 +21,33 @@ public sealed class TrayController : IDisposable
     private MicIndicatorState _lastState = (MicIndicatorState)(-1);
     private DateTime _lastToastUtc = DateTime.MinValue;
 
-    public TrayController(TransportOrchestrator orchestrator, Action showDashboard, Action exitApp)
+    public TrayController(
+        TransportOrchestrator orchestrator,
+        Action toggleDashboard,
+        Action showDashboard,
+        Action exitApp)
     {
         _orchestrator = orchestrator;
+        _toggleDashboard = toggleDashboard;
         _showDashboard = showDashboard;
         _exitApp = exitApp;
 
-        var menu = new ContextMenuStrip();
-        _masterItem = new ToolStripMenuItem("Master Power: ON", null, (_, _) =>
+        var menu = new ContextMenuStrip
+        {
+            Renderer = new ObsidianDarkMenuRenderer(),
+            ShowImageMargin = true,
+            BackColor = Color.FromArgb(29, 28, 26),
+            ForeColor = Color.FromArgb(250, 248, 245),
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular)
+        };
+
+        _masterItem = new ToolStripMenuItem("Power: ON  (Ctrl+Alt+P)", null, (_, _) =>
             _orchestrator.SetMasterEnabled(!_orchestrator.MasterEnabled));
-        _muteItem = new ToolStripMenuItem("Mute Mic (Ctrl+Alt+M)", null, (_, _) =>
+        _muteItem = new ToolStripMenuItem("Mute Mic  (Ctrl+Alt+M)", null, (_, _) =>
             _orchestrator.SetPcMuted(!_orchestrator.PcMuted));
-        _autoModeItem = new ToolStripMenuItem("Mode: Auto On-Demand", null, (_, _) =>
+        _autoModeItem = new ToolStripMenuItem("Auto On-Demand", null, (_, _) =>
             _orchestrator.SetCaptureMode(CaptureMode.AutoOnDemand));
-        _alwaysModeItem = new ToolStripMenuItem("Mode: Always Active", null, (_, _) =>
+        _alwaysModeItem = new ToolStripMenuItem("Always On", null, (_, _) =>
             _orchestrator.SetCaptureMode(CaptureMode.AlwaysActive));
 
         menu.Items.Add(_masterItem);
@@ -42,7 +56,7 @@ public sealed class TrayController : IDisposable
         menu.Items.Add(_autoModeItem);
         menu.Items.Add(_alwaysModeItem);
         menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Open BrokenMic Dashboard", null, (_, _) => _showDashboard());
+        menu.Items.Add("Open BrokenMic  (Ctrl+Alt+B)", null, (_, _) => _showDashboard());
         menu.Items.Add("Exit BrokenMic", null, (_, _) => _exitApp());
 
         _notifyIcon = new NotifyIcon
@@ -52,7 +66,13 @@ public sealed class TrayController : IDisposable
             ContextMenuStrip = menu,
             Visible = true
         };
-        _notifyIcon.DoubleClick += (_, _) => _showDashboard();
+
+        // Single left-click toggles the glass tray popover smoothly!
+        _notifyIcon.MouseUp += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left)
+                _toggleDashboard();
+        };
     }
 
     public void Update(LiveTelemetrySnapshot snap)
@@ -63,11 +83,12 @@ public sealed class TrayController : IDisposable
             _notifyIcon.Icon = GetOrCreateIcon(snap.IndicatorState);
         }
 
-        string tip = $"BrokenMic: {snap.StatusText}";
+        string tip = $"BrokenMic · {snap.StatusText}";
         if (tip.Length > 63) tip = tip[..60] + "...";
         _notifyIcon.Text = tip;
 
-        _masterItem.Text = snap.MasterEnabled ? "Master Power: ON  (Click to Turn OFF)" : "Master Power: OFF  (Click to Turn ON)";
+        _masterItem.Text = snap.MasterEnabled ? "Power: ON  (Ctrl+Alt+P)" : "Power: OFF  (Ctrl+Alt+P)";
+        _masterItem.Checked = snap.MasterEnabled;
         _muteItem.Checked = snap.PcMuted;
         _autoModeItem.Checked = _orchestrator.Config.CaptureMode == CaptureMode.AutoOnDemand;
         _alwaysModeItem.Checked = _orchestrator.Config.CaptureMode == CaptureMode.AlwaysActive;
@@ -75,12 +96,12 @@ public sealed class TrayController : IDisposable
 
     public void ShowAlertToast(string title, string message, bool isError = true)
     {
-        if ((DateTime.UtcNow - _lastToastUtc).TotalSeconds < 5) return;
+        if ((DateTime.UtcNow - _lastToastUtc).TotalSeconds < 4) return;
         _lastToastUtc = DateTime.UtcNow;
         try
         {
             _notifyIcon.ShowBalloonTip(
-                3500,
+                3200,
                 title,
                 message,
                 isError ? ToolTipIcon.Warning : ToolTipIcon.Info);
@@ -92,38 +113,42 @@ public sealed class TrayController : IDisposable
     {
         if (_iconCache.TryGetValue(state, out var cached)) return cached;
 
-        Color fill = state switch
+        Color accent = state switch
         {
-            MicIndicatorState.Live => Color.FromArgb(34, 197, 94),          // Emerald green
-            MicIndicatorState.Standby => Color.FromArgb(56, 189, 248),      // Sky cyan
+            MicIndicatorState.Live => Color.FromArgb(52, 211, 153),         // Sage Emerald
+            MicIndicatorState.Standby => Color.FromArgb(217, 119, 87),      // Warm Terracotta
             MicIndicatorState.PausedYielded => Color.FromArgb(245, 158, 11),// Amber
             MicIndicatorState.Muted => Color.FromArgb(245, 158, 11),        // Amber
-            MicIndicatorState.Error => Color.FromArgb(239, 68, 68),         // Red
-            _ => Color.FromArgb(100, 116, 139)                              // Slate gray
+            MicIndicatorState.Error => Color.FromArgb(239, 68, 68),         // Crimson
+            _ => Color.FromArgb(128, 123, 116)                              // Warm Stone Gray
         };
 
         using var bmp = new Bitmap(32, 32);
         using (var g = Graphics.FromImage(bmp))
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
+            g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.Clear(Color.Transparent);
 
-            using var bgBrush = new SolidBrush(Color.FromArgb(24, 27, 36));
+            using var bgBrush = new SolidBrush(Color.FromArgb(26, 25, 23));
             g.FillEllipse(bgBrush, 1, 1, 30, 30);
 
-            using var ringPen = new Pen(fill, 3f);
+            using var ringPen = new Pen(accent, 2.8f);
             g.DrawEllipse(ringPen, 3, 3, 26, 26);
 
-            // Stylized microphone capsule inside icon
-            using var micBrush = new SolidBrush(fill);
-            g.FillRectangle(micBrush, 13, 8, 6, 10);
+            using var micBrush = new SolidBrush(accent);
+            g.FillRectangle(micBrush, 13, 8, 6, 9);
             g.FillEllipse(micBrush, 13, 6, 6, 5);
-            g.FillEllipse(micBrush, 13, 15, 6, 5);
+            g.FillEllipse(micBrush, 13, 14, 6, 5);
 
-            using var standPen = new Pen(fill, 2f);
-            g.DrawArc(standPen, 10, 11, 12, 11, 0, 180);
-            g.DrawLine(standPen, 16, 22, 16, 25);
-            g.DrawLine(standPen, 12, 25, 20, 25);
+            using var standPen = new Pen(Color.FromArgb(245, 250, 248, 245), 2f)
+            {
+                StartCap = LineCap.Round,
+                EndCap = LineCap.Round
+            };
+            g.DrawArc(standPen, 10, 11, 12, 10, 10, 160);
+            g.DrawLine(standPen, 16, 21, 16, 24.5f);
+            g.DrawLine(standPen, 12.5f, 24.5f, 19.5f, 24.5f);
         }
 
         IntPtr hIcon = bmp.GetHicon();
@@ -139,5 +164,51 @@ public sealed class TrayController : IDisposable
         _notifyIcon.Dispose();
         foreach (var ic in _iconCache.Values) ic.Dispose();
         _iconCache.Clear();
+    }
+
+    /// <summary>Warm Obsidian Dark Theme Renderer for the System Tray right-click menu.</summary>
+    private sealed class ObsidianDarkMenuRenderer : ToolStripProfessionalRenderer
+    {
+        public ObsidianDarkMenuRenderer() : base(new ObsidianColorTable()) { }
+
+        protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+        {
+            e.TextColor = Color.FromArgb(250, 248, 245);
+            base.OnRenderItemText(e);
+        }
+
+        protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+        {
+            int y = e.Item.Height / 2;
+            using var pen = new Pen(Color.FromArgb(46, 250, 248, 245));
+            e.Graphics.DrawLine(pen, 8, y, e.Item.Width - 8, y);
+        }
+
+        protected override void OnRenderItemCheck(ToolStripItemImageRenderEventArgs e)
+        {
+            e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+            var r = new Rectangle(e.ImageRectangle.X + 4, e.ImageRectangle.Y + 4, 8, 8);
+            using var b = new SolidBrush(Color.FromArgb(217, 119, 87));
+            e.Graphics.FillEllipse(b, r);
+        }
+    }
+
+    private sealed class ObsidianColorTable : ProfessionalColorTable
+    {
+        private static readonly Color Bg = Color.FromArgb(29, 28, 26);
+        private static readonly Color Hover = Color.FromArgb(49, 46, 42);
+        private static readonly Color Border = Color.FromArgb(62, 58, 53);
+
+        public override Color ToolStripDropDownBackground => Bg;
+        public override Color ImageMarginGradientBegin => Bg;
+        public override Color ImageMarginGradientMiddle => Bg;
+        public override Color ImageMarginGradientEnd => Bg;
+        public override Color MenuBorder => Border;
+        public override Color MenuItemBorder => Color.Transparent;
+        public override Color MenuItemSelected => Hover;
+        public override Color MenuItemSelectedGradientBegin => Hover;
+        public override Color MenuItemSelectedGradientEnd => Hover;
+        public override Color MenuStripGradientBegin => Bg;
+        public override Color MenuStripGradientEnd => Bg;
     }
 }

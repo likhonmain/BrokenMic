@@ -25,6 +25,7 @@ public sealed class AppConfig
     public bool EnableUsbAdbBridge { get; set; } = true;
     public bool EnableLanDiscovery { get; set; } = true;
     public bool EnableFloatingHud { get; set; } = true;
+    public bool DockNearTray { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
     public bool StartMinimizedToTray { get; set; } = false;
     public double HudLeft { get; set; } = double.NaN;

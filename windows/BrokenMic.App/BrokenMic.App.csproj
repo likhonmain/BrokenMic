@@ -9,7 +9,11 @@
     <LangVersion>12.0</LangVersion>
     <AssemblyName>BrokenMic</AssemblyName>
     <RootNamespace>BrokenMic.App</RootNamespace>
+    <ApplicationIcon>Assets\BrokenMic.ico</ApplicationIcon>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Assets\BrokenMic.ico" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\BrokenMic.Core\BrokenMic.Core.csproj" />
     <PackageReference Include="QRCoder" Version="1.6.0" />

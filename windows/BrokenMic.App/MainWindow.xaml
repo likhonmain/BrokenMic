@@ -1,266 +1,591 @@
 <Window x:Class="BrokenMic.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BrokenMic — Phone Microphone for Windows"
-        Width="840" Height="650"
-        MinWidth="740" MinHeight="580"
-        Background="#0F1218"
-        Foreground="#E2E8F0"
-        WindowStartupLocation="CenterScreen"
+        Title="BrokenMic"
+        Icon="Assets/BrokenMic.ico"
+        Width="544" Height="748"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        ResizeMode="NoResize"
+        Background="Transparent"
+        Foreground="{StaticResource BrushTextPrimary}"
+        FontFamily="{StaticResource FontSans}"
+        TextOptions.TextFormattingMode="Ideal"
+        TextOptions.TextRenderingMode="ClearType"
+        UseLayoutRounding="True"
+        ShowInTaskbar="False"
         Closing="Window_Closing">
 
-    <Window.Resources>
-        <Style TargetType="Button" x:Key="PillBtn">
-            <Setter Property="Background" Value="#1E2533"/>
-            <Setter Property="Foreground" Value="#F1F5F9"/>
-            <Setter Property="BorderBrush" Value="#2D3748"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="Padding" Value="12,7"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
-            <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="Button">
-                        <Border Background="{TemplateBinding Background}"
-                                BorderBrush="{TemplateBinding BorderBrush}"
-                                BorderThickness="{TemplateBinding BorderThickness}"
-                                CornerRadius="8" Padding="{TemplateBinding Padding}">
-                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                        </Border>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
-        </Style>
+    <!-- Floating Warm Obsidian Frosted Glass Frame (Zero Native Titlebar, Crisp 20px Corners & Soft Depth Shadow) -->
+    <Border Margin="14" CornerRadius="20" Background="#EB181715"
+            BorderBrush="{StaticResource BrushSpecularBorder}" BorderThickness="1">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.65" Color="#000000"/>
+        </Border.Effect>
+        <Grid ClipToBounds="True">
+            <!-- Soft Diffused Terracotta Overhead Ambient Spotlight -->
+            <Border VerticalAlignment="Top" Height="250" CornerRadius="20,20,0,0" IsHitTestVisible="False">
+                <Border.Background>
+                    <RadialGradientBrush Center="0.5,0.0" GradientOrigin="0.5,0.0" RadiusX="0.72" RadiusY="0.92">
+                        <GradientStop Color="#38D97757" Offset="0.0"/>
+                        <GradientStop Color="#14D97757" Offset="0.45"/>
+                        <GradientStop Color="#00D97757" Offset="1.0"/>
+                    </RadialGradientBrush>
+                </Border.Background>
+            </Border>
 
-        <Style TargetType="Border" x:Key="Card">
-            <Setter Property="Background" Value="#161B24"/>
-            <Setter Property="BorderBrush" Value="#242C3D"/>
-            <Setter Property="BorderThickness" Value="1"/>
-            <Setter Property="CornerRadius" Value="12"/>
-            <Setter Property="Padding" Value="16"/>
-            <Setter Property="Margin" Value="0,0,0,12"/>
-        </Style>
-    </Window.Resources>
+            <!-- Crisp Content Layout -->
+            <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="48"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
 
-    <ScrollViewer VerticalScrollBarVisibility="Auto">
-        <StackPanel Margin="20">
-            <!-- Header + Giant 1-Click Master ON/OFF -->
-            <Grid Margin="0,0,0,16">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-
-                <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                    <StackPanel Orientation="Horizontal">
-                        <TextBlock Text="BrokenMic" FontSize="24" FontWeight="Bold" Foreground="#F8FAFC"/>
-                        <Border Background="#1E293B" CornerRadius="6" Padding="7,2" Margin="10,4,0,4" VerticalAlignment="Center">
-                            <TextBlock Text="v1.1" Foreground="#38BDF8" FontSize="11" FontWeight="SemiBold"/>
-                        </Border>
-                    </StackPanel>
-                    <TextBlock Text="Phone microphone input only • USB / Wi-Fi / Tailscale / Bluetooth"
-                               Foreground="#94A3B8" FontSize="12"/>
-                </StackPanel>
-
-                <Button x:Name="MuteToggleBtn" Grid.Column="1" Style="{StaticResource PillBtn}"
-                        Content="Mute (Ctrl+Alt+M)" Margin="0,0,10,0" Click="MuteToggleBtn_Click"/>
-
-                <Button x:Name="MasterPowerBtn" Grid.Column="2" Style="{StaticResource PillBtn}"
-                        Background="#15803D" BorderBrush="#22C55E" Foreground="#FFFFFF"
-                        Padding="18,10" FontSize="14" Content="●  POWER ON"
-                        Click="MasterPowerBtn_Click"/>
-            </Grid>
-
-            <!-- Virtual Mic Driver Install Banner (only shown if VB-CABLE isn't installed yet) -->
-            <Border x:Name="VbCableBanner" Background="#3B1D1D" BorderBrush="#EF4444" BorderThickness="1"
-                    CornerRadius="10" Padding="14,10" Margin="0,0,0,12" Visibility="Collapsed">
+            <!-- ========================================================================= -->
+            <!--  CUSTOM FRAMELESS GLASS TITLEBAR (Draggable)                              -->
+            <!-- ========================================================================= -->
+            <Border Grid.Row="0" Background="Transparent" BorderBrush="{StaticResource BrushHairline}" BorderThickness="0,0,0,1"
+                    Padding="16,0,12,0" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*"/>
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
-                    <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                        <TextBlock Text="Virtual Microphone Driver Needed (One-Time Setup)"
-                                   FontWeight="SemiBold" Foreground="#FCA5A5" FontSize="13"/>
-                        <TextBlock x:Name="VbCableBannerDetail"
-                                   Text="Install VB-CABLE (free, Microsoft-signed) so Windows apps see 'Broken Mic' as an audio input. Keep your real speakers/earbuds selected as Windows Output."
-                                   Foreground="#FECACA" FontSize="11" TextWrapping="Wrap" Margin="0,2,10,0"/>
+
+                    <!-- Left Brand Mark + Version Pill -->
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Border Width="28" Height="28" CornerRadius="9"
+                                Background="{StaticResource BrushBrandSoft}"
+                                BorderBrush="{StaticResource BrushBrandBorder}" BorderThickness="1">
+                            <Viewbox Width="15" Height="15">
+                                <Canvas Width="24" Height="24">
+                                    <Rectangle Canvas.Left="9" Canvas.Top="2" Width="6" Height="12" RadiusX="3" RadiusY="3"
+                                               Fill="#45D97757" Stroke="#D97757" StrokeThickness="2.1"/>
+                                    <Path Data="M5,10 V12 A7,7 0 0,0 19,12 V10 M12,19 V22 M8.5,22 H15.5"
+                                          Stroke="#D97757" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                </Canvas>
+                            </Viewbox>
+                        </Border>
+                        <TextBlock Text="BrokenMic" FontFamily="{StaticResource FontDisplay}"
+                                   FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"
+                                   VerticalAlignment="Center" Margin="10,0,0,0"/>
+                        <Border Background="{StaticResource BrushWellRecessed}"
+                                BorderBrush="{StaticResource BrushHairline}" BorderThickness="1"
+                                CornerRadius="9" Padding="8,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="v1.2" FontFamily="{StaticResource FontMono}" FontSize="10"
+                                       Foreground="{StaticResource BrushTextSecondary}"/>
+                        </Border>
                     </StackPanel>
-                    <Button x:Name="InstallVbCableBtn" Grid.Column="1" Style="{StaticResource PillBtn}"
-                            Background="#DC2626" BorderBrush="#F87171" Content="Install Driver"
-                            VerticalAlignment="Center" Click="InstallVbCableBtn_Click"/>
+
+                    <!-- Right Keycap Shortcut Hint + Circular Hide/Close Buttons -->
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="TitleHotkeyBtn" Click="MasterPowerBtn_Click"
+                                VerticalAlignment="Center"
+                                ToolTip="Global Power Shortcut: Press Ctrl+Alt+P anywhere in Windows"
+                                Cursor="Hand" Background="Transparent" BorderThickness="0" Margin="0,0,8,0">
+                            <Button.Template>
+                                <ControlTemplate TargetType="Button">
+                                    <Border x:Name="Cap" Style="{StaticResource Keycap}">
+                                        <TextBlock Text="Ctrl+Alt+P" FontFamily="{StaticResource FontMono}" FontSize="10.5"
+                                                   VerticalAlignment="Center" HorizontalAlignment="Center"
+                                                   Foreground="{StaticResource BrushTextSecondary}"/>
+                                    </Border>
+                                    <ControlTemplate.Triggers>
+                                        <Trigger Property="IsMouseOver" Value="True">
+                                            <Setter TargetName="Cap" Property="BorderBrush" Value="{StaticResource BrushBrandBorder}"/>
+                                        </Trigger>
+                                    </ControlTemplate.Triggers>
+                                </ControlTemplate>
+                            </Button.Template>
+                        </Button>
+
+                        <Button Style="{StaticResource CaptionIconBtn}" ToolTip="Hide to System Tray"
+                                Click="HideToTrayBtn_Click" Margin="0,0,2,0">
+                            <Path Data="M6,12 H18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Width="14" Height="14" Stretch="Uniform"/>
+                        </Button>
+                        <Button Style="{StaticResource CaptionIconBtn}" ToolTip="Close to System Tray (keeps mic running)"
+                                Click="HideToTrayBtn_Click">
+                            <Path Data="M6,6 L18,18 M18,6 L6,18" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                  Width="13" Height="13" Stretch="Uniform"/>
+                        </Button>
+                    </StackPanel>
                 </Grid>
             </Border>
 
-            <!-- Warning if Windows accidentally set VB-CABLE as Default Speakers -->
-            <Border x:Name="SpeakerWarnBanner" Background="#3A2B12" BorderBrush="#F59E0B" BorderThickness="1"
-                    CornerRadius="10" Padding="12,9" Margin="0,0,0,12" Visibility="Collapsed">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#FDE68A" FontSize="12"
-                               Text="Windows set CABLE Input as your default speaker output. Open Windows Sound Settings and pick your real Speakers/Earbuds under Output."/>
-                    <Button Grid.Column="1" Style="{StaticResource PillBtn}" Content="Sound Settings" Margin="10,0,0,0" Click="OpenSoundSettingsBtn_Click"/>
-                </Grid>
-            </Border>
+            <!-- ========================================================================= -->
+            <!--  MAIN STUDIO CONTROL DECK BODY                                            -->
+            <!-- ========================================================================= -->
+            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="16,11,16,12">
 
-            <!-- Live Status + Real-Time Voice Meter + Measured Metrics -->
-            <Border Style="{StaticResource Card}">
-                <StackPanel>
-                    <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto"/>
-                            <ColumnDefinition Width="*"/>
-                            <ColumnDefinition Width="Auto"/>
-                        </Grid.ColumnDefinitions>
-                        <Ellipse x:Name="MainStatusDot" Grid.Column="0" Width="14" Height="14" Fill="#64748B" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                        <StackPanel Grid.Column="1">
-                            <TextBlock x:Name="MainStatusText" Text="Waiting for phone..." FontSize="16" FontWeight="SemiBold" Foreground="#F8FAFC"/>
-                            <TextBlock x:Name="MainSubStatusText" Text="Phone mic stays completely off until a Windows app opens the mic." FontSize="12" Foreground="#94A3B8"/>
-                        </StackPanel>
-                        <TextBlock x:Name="DbReadoutText" Grid.Column="2" Text="-96.0 dBFS" FontFamily="Consolas" FontSize="13" Foreground="#38BDF8" VerticalAlignment="Center"/>
-                    </Grid>
-
-                    <!-- Live Voice Level Meter -->
-                    <Border Background="#0B0E14" CornerRadius="6" Height="16" Margin="0,12,0,12" Padding="2">
+                    <!-- CONDITIONAL DRIVER / SPEAKER BANNERS (Strictly Hidden When Healthy) -->
+                    <Border x:Name="VbCableBanner" Background="{StaticResource BrushCrimsonSoft}"
+                            BorderBrush="{StaticResource BrushCrimsonBorder}" BorderThickness="1"
+                            CornerRadius="14" Padding="13,10" Margin="0,0,0,12" Visibility="Collapsed">
                         <Grid>
-                            <Border x:Name="MeterFillBar" HorizontalAlignment="Left" Width="0" CornerRadius="4" Background="#22C55E"/>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,10,0">
+                                <TextBlock Text="Virtual Microphone Driver Needed" FontWeight="SemiBold" FontSize="12.5" Foreground="#FCA5A5"/>
+                                <TextBlock x:Name="VbCableBannerDetail" FontSize="11" Foreground="#FECACA" TextWrapping="Wrap" Margin="0,2,0,0"
+                                           Text="Install VB-CABLE once so Windows apps see 'Broken Mic' as an input."/>
+                            </StackPanel>
+                            <Button x:Name="InstallVbCableBtn" Grid.Column="1" Style="{StaticResource PebblePrimaryBtn}"
+                                    Background="#DC2626" Content="Install" Padding="14,6" Click="InstallVbCableBtn_Click"/>
                         </Grid>
                     </Border>
 
-                    <!-- Measured Telemetry Row -->
-                    <UniformGrid Columns="5">
-                        <Border Background="#111620" CornerRadius="8" Padding="10,8" Margin="0,0,8,0">
-                            <StackPanel>
-                                <TextBlock Text="TRANSPORT" FontSize="10" Foreground="#64748B"/>
-                                <TextBlock x:Name="MetricTransport" Text="—" FontSize="14" FontWeight="Bold" Foreground="#38BDF8" Margin="0,2,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Background="#111620" CornerRadius="8" Padding="10,8" Margin="0,0,8,0">
-                            <StackPanel>
-                                <TextBlock Text="MEASURED RTT" FontSize="10" Foreground="#64748B"/>
-                                <TextBlock x:Name="MetricRtt" Text="—" FontSize="14" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,2,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Background="#111620" CornerRadius="8" Padding="10,8" Margin="0,0,8,0">
-                            <StackPanel>
-                                <TextBlock Text="JITTER" FontSize="10" Foreground="#64748B"/>
-                                <TextBlock x:Name="MetricJitter" Text="—" FontSize="14" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,2,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Background="#111620" CornerRadius="8" Padding="10,8" Margin="0,0,8,0">
-                            <StackPanel>
-                                <TextBlock Text="PACKET LOSS" FontSize="10" Foreground="#64748B"/>
-                                <TextBlock x:Name="MetricLoss" Text="0.0%" FontSize="14" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,2,0,0"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Background="#111620" CornerRadius="8" Padding="10,8">
-                            <StackPanel>
-                                <TextBlock Text="DECODE / ENC" FontSize="10" Foreground="#64748B"/>
-                                <TextBlock x:Name="MetricCodecMs" Text="—" FontSize="14" FontWeight="Bold" Foreground="#F8FAFC" Margin="0,2,0,0"/>
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
-                </StackPanel>
-            </Border>
-
-            <!-- Two-Column Main Area -->
-            <Grid>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="1.15*"/>
-                    <ColumnDefinition Width="12"/>
-                    <ColumnDefinition Width="0.85*"/>
-                </Grid.ColumnDefinitions>
-
-                <!-- LEFT COLUMN: Connected Phones, Virtual Microphone Input, Clean Audio Controls -->
-                <StackPanel Grid.Column="0">
-                    <!-- Connected Phones Card -->
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock Text="CONNECTED PHONES (First-Wins • 1-Click Switch)" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,8"/>
-                            <TextBlock x:Name="NoPhonesHint" Text="No phones connected yet. Toggle BrokenMic ON on your phone."
-                                       Foreground="#64748B" FontSize="12"/>
-                            <StackPanel x:Name="PhonesListPanel"/>
-                        </StackPanel>
+                    <Border x:Name="SpeakerWarnBanner" Background="{StaticResource BrushAmberSoft}"
+                            BorderBrush="{StaticResource BrushAmberBorder}" BorderThickness="1"
+                            CornerRadius="14" Padding="13,9" Margin="0,0,0,12" Visibility="Collapsed">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="*"/>
+                                <ColumnDefinition Width="Auto"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#FDE68A" FontSize="11.5"
+                                       Text="Windows switched Speakers to CABLE Input. Pick your real Speakers/Earbuds under Output."/>
+                            <Button Grid.Column="1" Style="{StaticResource PebbleSecondaryBtn}" Content="Sound ↗" Margin="10,0,0,0" Click="OpenSoundSettingsBtn_Click"/>
+                        </Grid>
                     </Border>
 
-                    <!-- Simple Input-Only Virtual Microphone Card (Zero Output Clutter!) -->
-                    <Border Style="{StaticResource Card}">
+                    <!-- ===================================================================== -->
+                    <!--  HERO ACOUSTIC STAGE CARD                                             -->
+                    <!-- ===================================================================== -->
+                    <Border Style="{StaticResource GlassCard}" Margin="0,0,0,12">
                         <StackPanel>
-                            <TextBlock Text="WINDOWS MICROPHONE INPUT" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,10"/>
-
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
-                                <RadioButton x:Name="ModeAutoRadio" Content="Auto On-Demand (Recommended)" Foreground="#E2E8F0"
-                                             GroupName="CapMode" Margin="0,0,16,0" Checked="CaptureMode_Changed"/>
-                                <RadioButton x:Name="ModeAlwaysRadio" Content="Always Active" Foreground="#E2E8F0"
-                                             GroupName="CapMode" Checked="CaptureMode_Changed"/>
-                            </StackPanel>
-
-                            <TextBlock x:Name="VirtualMicStatusText" Text="Checking virtual microphone..." FontSize="12.5" Foreground="#E2E8F0" TextWrapping="Wrap"/>
-
-                            <WrapPanel Margin="0,10,0,0">
-                                <Button x:Name="RenameMicBtn" Style="{StaticResource PillBtn}" Content="Rename Input to 'Broken Mic'"
-                                        Background="#0F3A2A" BorderBrush="#22C55E" Margin="0,0,8,6" Click="RenameMicBtn_Click"/>
-                                <Button Style="{StaticResource PillBtn}" Content="Windows Sound Input" Margin="0,0,8,6" Click="OpenSoundSettingsBtn_Click"/>
-                            </WrapPanel>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Clean Raw Audio Controls (All optional filters OFF by default!) -->
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock Text="AUDIO LEVEL &amp; OPTIONAL FILTERS (Raw Voice by Default)" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,10"/>
-                            <Grid Margin="0,0,0,10">
+                            <!-- Status Header + Tactile Pebble Master Power Pill -->
+                            <Grid>
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="52"/>
+                                    <ColumnDefinition Width="Auto"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Mic Gain" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                                <Slider x:Name="GainSlider" Grid.Column="1" Minimum="0.2" Maximum="4.0" Value="1.0"
-                                        TickFrequency="0.1" IsSnapToTickEnabled="True" ValueChanged="DspSetting_Changed"/>
-                                <TextBlock x:Name="GainValueText" Grid.Column="2" Text="1.0x" HorizontalAlignment="Right" VerticalAlignment="Center" FontFamily="Consolas"/>
+
+                                <!-- Breathing Live Beacon -->
+                                <Grid Grid.Column="0" Width="14" Height="14" VerticalAlignment="Top" Margin="0,4,11,0">
+                                    <Ellipse x:Name="HeroPulseRing" Width="14" Height="14" Fill="{StaticResource BrushSage}"
+                                             Opacity="0" RenderTransformOrigin="0.5,0.5">
+                                        <Ellipse.RenderTransform>
+                                            <ScaleTransform x:Name="HeroPulseScale" ScaleX="1" ScaleY="1"/>
+                                        </Ellipse.RenderTransform>
+                                    </Ellipse>
+                                    <Ellipse x:Name="HeroStatusDot" Width="10" Height="10" Fill="{StaticResource BrushBrand}"
+                                             HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                </Grid>
+
+                                <StackPanel Grid.Column="1" Margin="0,0,12,0">
+                                    <TextBlock x:Name="HeroBadgeText" Text="WAITING FOR PHONE"
+                                               FontFamily="{StaticResource FontMono}" FontSize="10" FontWeight="SemiBold"
+                                               Foreground="{StaticResource BrushBrand}"/>
+                                    <TextBlock x:Name="MainStatusText" Text="Waiting for phone..."
+                                               FontFamily="{StaticResource FontDisplay}" FontSize="18.5" FontWeight="SemiBold"
+                                               Foreground="{StaticResource BrushTextPrimary}" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
+                                    <TextBlock x:Name="MainSubStatusText" Text="Phone mic stays closed until a Windows app records."
+                                               FontSize="11.5" Foreground="{StaticResource BrushTextSecondary}"
+                                               TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                </StackPanel>
+
+                                <!-- Tactile Pebble Master Power Pill -->
+                                <Button x:Name="MasterPowerBtn" Grid.Column="2" Style="{StaticResource PebblePrimaryBtn}"
+                                        VerticalAlignment="Top" Padding="15,8" Click="MasterPowerBtn_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <Canvas Width="24" Height="24">
+                                                <Path Data="M18.36,6.64 A9,9 0 1,1 5.64,6.64 M12,2 V12"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeThickness="2.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock x:Name="MasterPowerLabel" Text="ON" FontSize="12" FontWeight="SemiBold"/>
+                                    </StackPanel>
+                                </Button>
                             </Grid>
-                            <WrapPanel>
-                                <CheckBox x:Name="HighPassCheck" Content="80 Hz Rumble Filter (Optional)" Foreground="#E2E8F0" Margin="0,0,16,4" Checked="DspSetting_Changed" Unchecked="DspSetting_Changed"/>
-                                <CheckBox x:Name="NoiseGateCheck" Content="Noise Gate -48 dB (Optional)" Foreground="#E2E8F0" Margin="0,0,16,4" Checked="DspSetting_Changed" Unchecked="DspSetting_Changed"/>
-                            </WrapPanel>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
 
-                <!-- RIGHT COLUMN: Connectivity, Pairing QR, Behavior -->
-                <StackPanel Grid.Column="2">
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock Text="PAIRING &amp; CONNECTION INFO" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,8"/>
+                            <!-- 28-Bar Silky 60fps Centered Acoustic Visualizer -->
+                            <Border Style="{StaticResource GlassWell}" Padding="12,8" Margin="0,13,0,12">
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
 
-                            <Border Background="#FFFFFF" CornerRadius="10" Padding="8" HorizontalAlignment="Center" Margin="0,4,0,10">
-                                <Image x:Name="QrImage" Width="148" Height="148"/>
+                                    <UniformGrid x:Name="VisualizerGrid" Grid.Column="0" Rows="1" Columns="28" Height="36" Margin="0,0,12,0"/>
+
+                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                        <TextBlock x:Name="DbReadoutText" Text="-96.0 dB" FontFamily="{StaticResource FontMono}"
+                                                   FontSize="12" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"
+                                                   HorizontalAlignment="Right"/>
+                                        <TextBlock Text="INPUT" Style="{StaticResource MonoTag}" HorizontalAlignment="Right" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                </Grid>
                             </Border>
 
-                            <TextBlock x:Name="NetInfoText" FontFamily="Consolas" FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap"/>
+                            <!-- Mute Pill + Segmented Auto On-Demand / Always On Strip -->
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
 
-                            <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                                <Button Style="{StaticResource PillBtn}" Content="Refresh IPs" Margin="0,0,8,0" Click="RefreshNetBtn_Click"/>
-                                <Button x:Name="CopyPairingBtn" Style="{StaticResource PillBtn}" Content="Copy Pairing Info" Click="CopyPairingBtn_Click"/>
+                                <Button x:Name="MuteToggleBtn" Grid.Column="0" Style="{StaticResource PebbleSecondaryBtn}"
+                                        Padding="12,6" Click="MuteToggleBtn_Click">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <Canvas Width="24" Height="24">
+                                                <Rectangle Canvas.Left="9" Canvas.Top="2" Width="6" Height="11" RadiusX="3" RadiusY="3"
+                                                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="2.1"/>
+                                                <Path Data="M5,10 V11 A7,7 0 0,0 19,11 V10 M12,18 V22"
+                                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                                      StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                            </Canvas>
+                                        </Viewbox>
+                                        <TextBlock x:Name="MuteToggleLabel" Text="Mute" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Ctrl+Alt+M" FontFamily="{StaticResource FontMono}" FontSize="9.5"
+                                                   Foreground="{StaticResource BrushTextMuted}" Margin="7,0,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+
+                                <Border Grid.Column="2" Background="{StaticResource BrushSegmentBg}"
+                                        BorderBrush="{StaticResource BrushHairline}" BorderThickness="1"
+                                        CornerRadius="15" Padding="3">
+                                    <StackPanel Orientation="Horizontal">
+                                        <RadioButton x:Name="ModeAutoRadio" Style="{StaticResource SegmentMiniRadio}"
+                                                     Content="Auto On-Demand" GroupName="CapMode" Checked="CaptureMode_Changed"/>
+                                        <RadioButton x:Name="ModeAlwaysRadio" Style="{StaticResource SegmentMiniRadio}"
+                                                     Content="Always On" GroupName="CapMode" Checked="CaptureMode_Changed"/>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- ===================================================================== -->
+                    <!--  3-TAB SEGMENTED NAVIGATION BAR                                       -->
+                    <!-- ===================================================================== -->
+                    <Border Background="{StaticResource BrushSegmentBg}"
+                            BorderBrush="{StaticResource BrushHairline}" BorderThickness="1"
+                            CornerRadius="16" Padding="3.5" Margin="0,0,0,12">
+                        <UniformGrid Columns="3">
+                            <RadioButton x:Name="TabOverviewRadio" Style="{StaticResource SegmentTabRadio}"
+                                         Content="Overview" GroupName="MainNav" IsChecked="True" Checked="NavTab_Changed"/>
+                            <RadioButton x:Name="TabAudioRadio" Style="{StaticResource SegmentTabRadio}"
+                                         Content="Audio &amp; Input" GroupName="MainNav" Checked="NavTab_Changed"/>
+                            <RadioButton x:Name="TabConnectRadio" Style="{StaticResource SegmentTabRadio}"
+                                         Content="Connect &amp; System" GroupName="MainNav" Checked="NavTab_Changed"/>
+                        </UniformGrid>
+                    </Border>
+
+                    <!-- ===================================================================== -->
+                    <!--  TAB 1: OVERVIEW                                                      -->
+                    <!-- ===================================================================== -->
+                    <StackPanel x:Name="OverviewPanel" Visibility="Visible">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="OverviewSlide" Y="0"/>
+                        </StackPanel.RenderTransform>
+
+                        <!-- 4 Hairline Telemetry Wells -->
+                        <UniformGrid Columns="4" Margin="0,0,0,12">
+                            <Border Style="{StaticResource GlassWell}" Margin="0,0,7,0">
+                                <StackPanel>
+                                    <TextBlock Text="LINK" Style="{StaticResource MonoTag}"/>
+                                    <TextBlock x:Name="MetricTransport" Text="—" FontFamily="{StaticResource FontDisplay}"
+                                               FontSize="14" FontWeight="SemiBold" Foreground="{StaticResource BrushBrand}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource GlassWell}" Margin="0,0,7,0">
+                                <StackPanel>
+                                    <TextBlock Text="RTT" Style="{StaticResource MonoTag}"/>
+                                    <TextBlock x:Name="MetricRtt" Text="—" FontFamily="{StaticResource FontMono}"
+                                               FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource GlassWell}" Margin="0,0,7,0">
+                                <StackPanel>
+                                    <TextBlock Text="JITTER" Style="{StaticResource MonoTag}"/>
+                                    <TextBlock x:Name="MetricJitter" Text="—" FontFamily="{StaticResource FontMono}"
+                                               FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+                            <Border Style="{StaticResource GlassWell}">
+                                <StackPanel>
+                                    <TextBlock Text="LOSS" Style="{StaticResource MonoTag}"/>
+                                    <TextBlock x:Name="MetricLoss" Text="0.0%" FontFamily="{StaticResource FontMono}"
+                                               FontSize="13.5" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+
+                        <!-- Connected Phones Card -->
+                        <Border Style="{StaticResource GlassCard}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,9">
+                                    <TextBlock Text="CONNECTED PHONES" Style="{StaticResource MonoTag}" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="CodecPerfText" Text="" FontFamily="{StaticResource FontMono}" FontSize="10"
+                                               Foreground="{StaticResource BrushTextMuted}" HorizontalAlignment="Right"/>
+                                </Grid>
+                                <TextBlock x:Name="NoPhonesHint" Text="No phones connected yet. Toggle BrokenMic ON on your phone."
+                                           Foreground="{StaticResource BrushTextSecondary}" FontSize="12" TextWrapping="Wrap"/>
+                                <StackPanel x:Name="PhonesListPanel"/>
                             </StackPanel>
-                        </StackPanel>
-                    </Border>
+                        </Border>
 
-                    <Border Style="{StaticResource Card}">
-                        <StackPanel>
-                            <TextBlock Text="DESKTOP EXPERIENCE" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,8"/>
-                            <CheckBox x:Name="HudEnabledCheck" Content="Auto-show Floating Live HUD Pill" Foreground="#E2E8F0" Margin="0,0,0,8" Checked="UiPref_Changed" Unchecked="UiPref_Changed"/>
-                            <CheckBox x:Name="StartWithWinCheck" Content="Start BrokenMic with Windows" Foreground="#E2E8F0" Margin="0,0,0,8" Checked="UiPref_Changed" Unchecked="UiPref_Changed"/>
-                            <Button Style="{StaticResource PillBtn}" Content="Pair Phone in Bluetooth Settings" Margin="0,4,0,0" Click="OpenBtSettingsBtn_Click"/>
-                        </StackPanel>
-                    </Border>
+                        <!-- Clean 1-Line Windows Microphone Input Health Card -->
+                        <Border Style="{StaticResource GlassCard}">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+
+                                <Border x:Name="InputBadgeIcon" Grid.Column="0" Width="36" Height="36" CornerRadius="11"
+                                        Background="{StaticResource BrushSageSoft}" BorderBrush="{StaticResource BrushSageBorder}"
+                                        BorderThickness="1" VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <Viewbox Width="16" Height="16">
+                                        <Canvas Width="24" Height="24">
+                                            <Rectangle Canvas.Left="9" Canvas.Top="2" Width="6" Height="11" RadiusX="3" RadiusY="3"
+                                                       Stroke="#34D399" StrokeThickness="2.1"/>
+                                            <Path Data="M5,10 V11 A7,7 0 0,0 19,11 V10 M12,18 V22"
+                                                  Stroke="#34D399" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                        </Canvas>
+                                    </Viewbox>
+                                </Border>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,8,0">
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock x:Name="VirtualMicTitleText" Text="Broken Mic" FontSize="13.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource BrushTextPrimary}"/>
+                                        <Border x:Name="DefaultInputPill" Background="{StaticResource BrushSageSoft}"
+                                                CornerRadius="9" Padding="7,2" Margin="8,0,0,0" VerticalAlignment="Center">
+                                            <TextBlock x:Name="DefaultInputPillText" Text="DEFAULT INPUT" FontFamily="{StaticResource FontMono}"
+                                                       FontSize="9" FontWeight="SemiBold" Foreground="{StaticResource BrushSage}"/>
+                                        </Border>
+                                    </StackPanel>
+                                    <TextBlock x:Name="VirtualMicStatusText" Text="Input-only · Laptop speakers stay untouched"
+                                               FontSize="11.5" Foreground="{StaticResource BrushTextSecondary}"
+                                               TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
+                                </StackPanel>
+
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Button x:Name="RenameMicBtn" Style="{StaticResource PebblePrimaryBtn}"
+                                            Content="Rename" Padding="11,6" Margin="0,0,6,0" Visibility="Collapsed" Click="RenameMicBtn_Click"/>
+                                    <Button Style="{StaticResource PebbleSecondaryBtn}" Content="Sound ↗" Padding="11,6" Click="OpenSoundSettingsBtn_Click"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ===================================================================== -->
+                    <!--  TAB 2: AUDIO & INPUT                                                 -->
+                    <!-- ===================================================================== -->
+                    <StackPanel x:Name="AudioPanel" Visibility="Collapsed">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="AudioSlide" Y="0"/>
+                        </StackPanel.RenderTransform>
+
+                        <!-- Voice Signal Path + Gain Card -->
+                        <Border Style="{StaticResource GlassCard}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,12">
+                                    <TextBlock Text="VOICE SIGNAL PATH" Style="{StaticResource MonoTag}" VerticalAlignment="Center"/>
+                                    <Border x:Name="RawSignalPill" Background="{StaticResource BrushSageSoft}"
+                                            CornerRadius="10" Padding="9,3" HorizontalAlignment="Right">
+                                        <TextBlock x:Name="RawSignalPillText" Text="● RAW CLEAN VOICE"
+                                                   FontFamily="{StaticResource FontMono}" FontSize="9.5" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource BrushSage}"/>
+                                    </Border>
+                                </Grid>
+
+                                <Grid Margin="0,0,0,4">
+                                    <TextBlock Text="Microphone Gain" FontSize="13" FontWeight="Medium" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                        <TextBlock x:Name="GainValueText" Text="1.0x" FontFamily="{StaticResource FontMono}"
+                                                   FontSize="12.5" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"
+                                                   VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                        <Button Content="Reset" Click="ResetGainBtn_Click" Cursor="Hand"
+                                                Background="Transparent" BorderThickness="0"
+                                                Foreground="{StaticResource BrushTextSecondary}" FontSize="11.5"/>
+                                    </StackPanel>
+                                </Grid>
+
+                                <Slider x:Name="GainSlider" Style="{StaticResource StudioSlider}"
+                                        Minimum="0.2" Maximum="4.0" Value="1.0"
+                                        TickFrequency="0.1" IsSnapToTickEnabled="True"
+                                        ValueChanged="DspSetting_Changed"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Optional Gentle Filters (All OFF by Default) -->
+                        <Border Style="{StaticResource GlassCard}" Margin="0,0,0,12">
+                            <StackPanel>
+                                <TextBlock Text="OPTIONAL FILTERS (OFF BY DEFAULT)" Style="{StaticResource MonoTag}" Margin="0,0,0,12"/>
+
+                                <Grid Margin="0,0,0,11">
+                                    <StackPanel Margin="0,0,14,0">
+                                        <TextBlock Text="80 Hz Low-Cut Rumble Filter" FontSize="13" FontWeight="Medium"/>
+                                        <TextBlock Text="Softly trims desk thumps &amp; low AC hum without touching speech"
+                                                   FontSize="11.5" Foreground="{StaticResource BrushTextSecondary}" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="HighPassCheck" Style="{StaticResource PillToggleSwitch}"
+                                              HorizontalAlignment="Right" Checked="DspSetting_Changed" Unchecked="DspSetting_Changed"/>
+                                </Grid>
+
+                                <Border Height="1" Background="{StaticResource BrushHairline}" Margin="0,0,0,11"/>
+
+                                <Grid>
+                                    <StackPanel Margin="0,0,14,0">
+                                        <TextBlock Text="Smooth Noise Gate (-48 dB)" FontSize="13" FontWeight="Medium"/>
+                                        <TextBlock Text="Gently fades quiet room ambience between sentences"
+                                                   FontSize="11.5" Foreground="{StaticResource BrushTextSecondary}" Margin="0,1,0,0"/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="NoiseGateCheck" Style="{StaticResource PillToggleSwitch}"
+                                              HorizontalAlignment="Right" Checked="DspSetting_Changed" Unchecked="DspSetting_Changed"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Windows Microphone Input Management -->
+                        <Border Style="{StaticResource GlassCard}">
+                            <Grid>
+                                <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+                                    <TextBlock Text="Windows Microphone Endpoint" FontSize="13" FontWeight="Medium"/>
+                                    <TextBlock x:Name="AudioTabMicNameText" Text="Broken Mic (VB-Audio Virtual Cable)"
+                                               FontSize="11.5" Foreground="{StaticResource BrushTextSecondary}" Margin="0,2,0,0"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                    <Button x:Name="RenameMicBtnAudioTab" Style="{StaticResource PebblePrimaryBtn}"
+                                            Content="Rename to 'Broken Mic'" Padding="12,6" Margin="0,0,8,0"
+                                            Visibility="Collapsed" Click="RenameMicBtn_Click"/>
+                                    <Button Style="{StaticResource PebbleSecondaryBtn}" Content="Sound Input ↗" Click="OpenSoundSettingsBtn_Click"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
+                    <!-- ===================================================================== -->
+                    <!--  TAB 3: CONNECT & SYSTEM                                              -->
+                    <!-- ===================================================================== -->
+                    <StackPanel x:Name="ConnectPanel" Visibility="Collapsed">
+                        <StackPanel.RenderTransform>
+                            <TranslateTransform x:Name="ConnectSlide" Y="0"/>
+                        </StackPanel.RenderTransform>
+
+                        <!-- Compact Warm-Linen QR + Clean Endpoints Card -->
+                        <Border Style="{StaticResource GlassCard}" Padding="14,11" Margin="0,0,0,10">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <!-- Warm Linen QR Card (Anti-Glare, Never Blinding White) -->
+                                <Border Grid.Column="0" Background="#F6F2EC" CornerRadius="11" Padding="6"
+                                        VerticalAlignment="Center" Margin="0,0,14,0">
+                                    <Image x:Name="QrImage" Width="88" Height="88" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                </Border>
+
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <Grid Margin="0,0,0,4">
+                                        <TextBlock Text="PC ENDPOINTS" Style="{StaticResource MonoTag}" VerticalAlignment="Center"/>
+                                        <Button Content="Refresh" Click="RefreshNetBtn_Click" Cursor="Hand"
+                                                Background="Transparent" BorderThickness="0"
+                                                Foreground="{StaticResource BrushTextSecondary}" FontSize="11" HorizontalAlignment="Right"/>
+                                    </Grid>
+
+                                    <TextBlock x:Name="NetInfoText" FontFamily="{StaticResource FontMono}" FontSize="10.8"
+                                               LineHeight="16" Foreground="{StaticResource BrushTextPrimary}" TextWrapping="Wrap"/>
+
+                                    <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+                                        <Button x:Name="CopyPairingBtn" Style="{StaticResource PebblePrimaryBtn}"
+                                                Content="Copy Pairing Info" Padding="13,5.5" Margin="0,0,8,0" Click="CopyPairingBtn_Click"/>
+                                        <Button Style="{StaticResource PebbleSecondaryBtn}"
+                                                Content="Pair BT ↗" Padding="11,5.5" Click="OpenBtSettingsBtn_Click"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+
+                        <!-- Desktop Integration Switches -->
+                        <Border Style="{StaticResource GlassCard}" Padding="14,9" Margin="0,0,0,9">
+                            <StackPanel>
+                                <Grid Margin="0,0,0,6">
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Text="Floating Live Voice Pill" FontSize="12.5" FontWeight="Medium"/>
+                                        <TextBlock Text="Appears only while recording or toggling hotkeys" FontSize="10.8" Foreground="{StaticResource BrushTextSecondary}"/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="HudEnabledCheck" Style="{StaticResource PillToggleSwitch}"
+                                              HorizontalAlignment="Right" Checked="UiPref_Changed" Unchecked="UiPref_Changed"/>
+                                </Grid>
+
+                                <Border Height="1" Background="{StaticResource BrushHairline}" Margin="0,0,0,6"/>
+
+                                <Grid Margin="0,0,0,6">
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Text="Dock Near System Tray" FontSize="12.5" FontWeight="Medium"/>
+                                        <TextBlock Text="Opens smoothly above the tray (OFF = centered window)" FontSize="10.8" Foreground="{StaticResource BrushTextSecondary}"/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="DockNearTrayCheck" Style="{StaticResource PillToggleSwitch}"
+                                              HorizontalAlignment="Right" Checked="UiPref_Changed" Unchecked="UiPref_Changed"/>
+                                </Grid>
+
+                                <Border Height="1" Background="{StaticResource BrushHairline}" Margin="0,0,0,6"/>
+
+                                <Grid Margin="0,0,0,6">
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Text="Start with Windows (Silently in Tray)" FontSize="12.5" FontWeight="Medium"/>
+                                        <TextBlock Text="Zero taskbar clutter — always ready in the background" FontSize="10.8" Foreground="{StaticResource BrushTextSecondary}"/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="StartWithWinCheck" Style="{StaticResource PillToggleSwitch}"
+                                              HorizontalAlignment="Right" Checked="UiPref_Changed" Unchecked="UiPref_Changed"/>
+                                </Grid>
+
+                                <Border Height="1" Background="{StaticResource BrushHairline}" Margin="0,0,0,6"/>
+
+                                <Grid>
+                                    <StackPanel Margin="0,0,12,0">
+                                        <TextBlock Text="Pin to Windows Start Menu" FontSize="12.5" FontWeight="Medium"/>
+                                        <TextBlock Text="Launch BrokenMic from Windows Search with custom icon" FontSize="10.8" Foreground="{StaticResource BrushTextSecondary}"/>
+                                    </StackPanel>
+                                    <CheckBox x:Name="StartMenuPinCheck" Style="{StaticResource PillToggleSwitch}"
+                                              HorizontalAlignment="Right" Checked="StartMenuPin_Changed" Unchecked="StartMenuPin_Changed"/>
+                                </Grid>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Global Hotkeys Keycap Footer -->
+                        <Border Style="{StaticResource GlassWell}" Padding="12,8">
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0" Orientation="Horizontal" HorizontalAlignment="Left">
+                                    <Border Style="{StaticResource Keycap}"><TextBlock Text="Ctrl+Alt+P" FontFamily="{StaticResource FontMono}" FontSize="10.5"/></Border>
+                                    <TextBlock Text="Power" FontSize="11.5" Foreground="{StaticResource BrushTextSecondary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Center">
+                                    <Border Style="{StaticResource Keycap}"><TextBlock Text="Ctrl+Alt+M" FontFamily="{StaticResource FontMono}" FontSize="10.5"/></Border>
+                                    <TextBlock Text="Mute" FontSize="11.5" Foreground="{StaticResource BrushTextSecondary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                </StackPanel>
+                                <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                                    <Border Style="{StaticResource Keycap}"><TextBlock Text="Ctrl+Alt+B" FontFamily="{StaticResource FontMono}" FontSize="10.5"/></Border>
+                                    <TextBlock Text="Window" FontSize="11.5" Foreground="{StaticResource BrushTextSecondary}" VerticalAlignment="Center" Margin="6,0,0,0"/>
+                                </StackPanel>
+                            </Grid>
+                        </Border>
+                    </StackPanel>
+
                 </StackPanel>
-            </Grid>
-        </StackPanel>
-    </ScrollViewer>
+            </ScrollViewer>
+        </Grid>
+        </Grid>
+    </Border>
 </Window>

@@ -48,6 +48,7 @@ class BrokenMicHook : IXposedHookLoadPackage {
         XposedBridge.log("BrokenMicHook: Initializing system_server hooks on Android SDK ${android.os.Build.VERSION.SDK_INT}")
         hookAppOpsService(lpparam.classLoader)
         hookActiveServices(lpparam.classLoader)
+        hookFreezerExemption(lpparam.classLoader)
     }
 
     private fun hookAppOpsService(cl: ClassLoader) {
@@ -219,6 +220,110 @@ class BrokenMicHook : IXposedHookLoadPackage {
             XposedBridge.log("BrokenMicHook: ActiveServices screen-off microphone FGS hooks active")
         } catch (t: Throwable) {
             XposedBridge.log("BrokenMicHook: Failed hooking ActiveServices: $t")
+        }
+    }
+
+    /**
+     * Prevents OxygenOS / ColorOS (OplusHansManager / OFreezer) AND AOSP CachedAppOptimizer
+     * from cgroup-freezing com.likhon.brokenmic when the screen turns off in Standby.
+     * Without this, OxygenOS freezes BrokenMic immediately on SM_EVENT_LCD_OFF_UNIFIED_FREEZE,
+     * causing PC On-Demand CMD_CAPTURE wakeups to be dropped until the user manually toggles the app.
+     */
+    private fun hookFreezerExemption(cl: ClassLoader) {
+        // 1) OxygenOS / ColorOS OplusHansManager + HansAppStateMachine + OplusHansRestriction
+        try {
+            val hansMgr = XposedHelpers.findClassIfExists("com.android.server.am.OplusHansManager", cl)
+            if (hansMgr != null) {
+                XposedBridge.hookAllMethods(hansMgr, "isImportant", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            val hansPkg = param.args.firstOrNull() ?: return
+                            val pkg = XposedHelpers.callMethod(hansPkg, "getPkgName") as? String
+                            if (pkg == TARGET_PKG) {
+                                param.result = true
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                })
+
+                XposedBridge.hookAllMethods(hansMgr, "inCachedFreezeWhiteList", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            if (param.args.any { it == TARGET_PKG }) {
+                                param.result = true
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                })
+
+                XposedBridge.log("BrokenMicHook: OplusHansManager anti-freeze hooks active")
+            }
+
+            val hansSm = XposedHelpers.findClassIfExists("com.android.server.hans.states.HansAppStateMachine", cl)
+            if (hansSm != null) {
+                XposedBridge.hookAllMethods(hansSm, "isImportantForSM", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            val hansPkg = XposedHelpers.getObjectField(param.thisObject, "mHansPkg") ?: return
+                            val pkg = XposedHelpers.callMethod(hansPkg, "getPkgName") as? String
+                            if (pkg == TARGET_PKG) {
+                                param.result = true
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                })
+
+                XposedBridge.hookAllMethods(hansSm, "forceEnterFrozen", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            val hansPkg = XposedHelpers.getObjectField(param.thisObject, "mHansPkg") ?: return
+                            val pkg = XposedHelpers.callMethod(hansPkg, "getPkgName") as? String
+                            if (pkg == TARGET_PKG) {
+                                param.result = null
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                })
+
+                XposedBridge.log("BrokenMicHook: HansAppStateMachine LcdOff anti-freeze hooks active")
+            }
+
+            val hansRes = XposedHelpers.findClassIfExists("com.android.server.hans.OplusHansRestriction", cl)
+            if (hansRes != null) {
+                XposedBridge.hookAllMethods(hansRes, "isInDozeAndWhiteApp", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            if (param.args.any { it == TARGET_PKG }) {
+                                param.result = true
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                })
+            }
+        } catch (t: Throwable) {
+            XposedBridge.log("BrokenMicHook: OplusHans anti-freeze hook skipped: $t")
+        }
+
+        // 2) AOSP / Custom ROM CachedAppOptimizer (e.g. POCO X3 Pro / Project Infinity X)
+        try {
+            val optCls = XposedHelpers.findClassIfExists("com.android.server.am.CachedAppOptimizer", cl)
+            if (optCls != null) {
+                XposedBridge.hookAllMethods(optCls, "freezeAppAsyncInternalL", object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        try {
+                            val proc = param.args.firstOrNull() ?: return
+                            val info = XposedHelpers.getObjectField(proc, "info") ?: return
+                            val pkg = XposedHelpers.getObjectField(info, "packageName") as? String
+                            if (pkg == TARGET_PKG) {
+                                param.result = null
+                            }
+                        } catch (_: Throwable) {}
+                    }
+                })
+                XposedBridge.log("BrokenMicHook: AOSP CachedAppOptimizer anti-freeze hook active")
+            }
+        } catch (t: Throwable) {
+            XposedBridge.log("BrokenMicHook: CachedAppOptimizer hook skipped: $t")
         }
     }
 

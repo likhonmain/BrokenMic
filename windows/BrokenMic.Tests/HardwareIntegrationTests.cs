@@ -13,6 +13,7 @@ using Xunit.Abstractions;
 
 namespace BrokenMic.Tests;
 
+[Collection("LiveHardware")]
 public class HardwareIntegrationTests
 {
     private readonly ITestOutputHelper _out;

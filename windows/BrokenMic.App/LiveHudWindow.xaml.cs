@@ -1,14 +1,12 @@
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Shapes;
+using System.Windows.Threading;
 using BrokenMic.Core.Protocol;
 using BrokenMic.Core.Transports;
 using WpfBrush = System.Windows.Media.Brush;
 using WpfColor = System.Windows.Media.Color;
-using WpfBrushes = System.Windows.Media.Brushes;
 using WpfRect = System.Windows.Shapes.Rectangle;
 
 namespace BrokenMic.App;
@@ -16,11 +14,20 @@ namespace BrokenMic.App;
 public partial class LiveHudWindow : Window
 {
     private readonly TransportOrchestrator _orchestrator;
-    private readonly WpfRect[] _bars = new WpfRect[10];
-    private static readonly WpfBrush GreenBrush = new SolidColorBrush(WpfColor.FromRgb(34, 197, 94));
+    private readonly WpfRect[] _bars = new WpfRect[12];
+    private readonly double[] _barDisplay = new double[12];
+    private readonly double[] _barTarget = new double[12];
+    private readonly DispatcherTimer _animTimer;
+
+    private DateTime _quickBannerUntilUtc = DateTime.MinValue;
+    private MicIndicatorState _lastState = MicIndicatorState.Standby;
+
+    private static readonly WpfBrush SageBrush = new SolidColorBrush(WpfColor.FromRgb(52, 211, 153));
+    private static readonly WpfBrush BrandBrush = new SolidColorBrush(WpfColor.FromRgb(217, 119, 87));
     private static readonly WpfBrush AmberBrush = new SolidColorBrush(WpfColor.FromRgb(245, 158, 11));
-    private static readonly WpfBrush RedBrush = new SolidColorBrush(WpfColor.FromRgb(239, 68, 68));
-    private static readonly WpfBrush DimBarBrush = new SolidColorBrush(WpfColor.FromRgb(45, 55, 72));
+    private static readonly WpfBrush CrimsonBrush = new SolidColorBrush(WpfColor.FromRgb(239, 68, 68));
+    private static readonly WpfBrush MutedBrush = new SolidColorBrush(WpfColor.FromRgb(122, 117, 110));
+    private static readonly WpfBrush DimBarBrush = new SolidColorBrush(WpfColor.FromArgb(42, 250, 248, 245));
 
     public LiveHudWindow(TransportOrchestrator orchestrator)
     {
@@ -36,12 +43,26 @@ public partial class LiveHudWindow : Window
                 RadiusX = 1.5,
                 RadiusY = 1.5,
                 Fill = DimBarBrush,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(1, 0, 1, 0)
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(1.2, 0, 1.2, 0)
             };
             _bars[i] = r;
+            _barDisplay[i] = 0.12;
+            _barTarget[i] = 0.12;
             BarsPanel.Children.Add(r);
         }
+
+        _animTimer = new DispatcherTimer(DispatcherPriority.Render)
+        {
+            Interval = TimeSpan.FromMilliseconds(16)
+        };
+        _animTimer.Tick += (_, _) => StepBars();
+
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) _animTimer.Start();
+            else _animTimer.Stop();
+        };
 
         Loaded += (_, _) =>
         {
@@ -62,14 +83,33 @@ public partial class LiveHudWindow : Window
             else
             {
                 var wa = SystemParameters.WorkArea;
-                Left = wa.Right - Width - 20;
-                Top = wa.Top + 18;
+                Left = wa.Right - Width - 18;
+                Top = wa.Top + 16;
             }
         };
     }
 
+    /// <summary>
+    /// Temporarily shows the frosted glass HUD pill as a crisp 1.8s confirmation banner
+    /// whenever the user toggles Ctrl+Alt+P (Power) or Ctrl+Alt+M (Mute).
+    /// </summary>
+    public void ShowQuickBanner(string title, string subtitle, MicIndicatorState state, int durationMs = 1800)
+    {
+        _quickBannerUntilUtc = DateTime.UtcNow.AddMilliseconds(durationMs);
+        _lastState = state;
+        ApplyVisualTone(state);
+        TitleText.Text = title;
+        SubText.Text = subtitle;
+        for (int i = 0; i < _barTarget.Length; i++)
+            _barTarget[i] = state == MicIndicatorState.Live ? 0.35 + (i % 3) * 0.2 : 0.12;
+        if (!IsVisible) Show();
+    }
+
     public void Update(LiveTelemetrySnapshot snap)
     {
+        bool inBanner = DateTime.UtcNow < _quickBannerUntilUtc;
+        if (inBanner) return;
+
         bool shouldShow = _orchestrator.Config.EnableFloatingHud && snap.MasterEnabled &&
             (snap.IndicatorState == MicIndicatorState.Live
              || snap.IndicatorState == MicIndicatorState.Error
@@ -83,60 +123,106 @@ public partial class LiveHudWindow : Window
         }
 
         if (!IsVisible) Show();
+        _lastState = snap.IndicatorState;
+        ApplyVisualTone(snap.IndicatorState);
 
         switch (snap.IndicatorState)
         {
             case MicIndicatorState.Live:
-                StatusDot.Fill = GreenBrush;
-                PillBorder.BorderBrush = new SolidColorBrush(WpfColor.FromArgb(140, 34, 197, 94));
                 TitleText.Text = string.IsNullOrWhiteSpace(snap.ActivePhoneName)
                     ? "BrokenMic LIVE"
-                    : $"LIVE • {snap.ActivePhoneName}";
+                    : $"LIVE · {snap.ActivePhoneName}";
                 string t = ProtocolConstants.TransportShortName(snap.ActiveTransport);
                 string app = string.IsNullOrWhiteSpace(snap.ActiveWindowsApp) ? "Always On" : snap.ActiveWindowsApp;
-                SubText.Text = $"{t} • {snap.RttMs:F0}ms • {app}";
-                MuteBtn.Content = "M";
-                MuteBtn.Background = new SolidColorBrush(WpfColor.FromRgb(38, 49, 66));
+                SubText.Text = $"{t} · {snap.RttMs:F0}ms · {app}";
                 break;
 
             case MicIndicatorState.PausedYielded:
-                StatusDot.Fill = AmberBrush;
-                PillBorder.BorderBrush = new SolidColorBrush(WpfColor.FromArgb(160, 245, 158, 11));
-                TitleText.Text = "Mic Paused (Phone Busy)";
+                TitleText.Text = "Paused · Phone Busy";
                 SubText.Text = snap.StatusText;
                 break;
 
             case MicIndicatorState.Muted:
-                StatusDot.Fill = AmberBrush;
-                PillBorder.BorderBrush = new SolidColorBrush(WpfColor.FromArgb(160, 245, 158, 11));
                 TitleText.Text = "BrokenMic MUTED";
-                SubText.Text = "Click M or press Ctrl+Alt+M to unmute";
-                MuteBtn.Content = "X";
-                MuteBtn.Background = RedBrush;
+                SubText.Text = "Press Ctrl+Alt+M to unmute";
                 break;
 
             case MicIndicatorState.Error:
-                StatusDot.Fill = RedBrush;
-                PillBorder.BorderBrush = new SolidColorBrush(WpfColor.FromArgb(200, 239, 68, 68));
                 TitleText.Text = "BrokenMic Alert";
                 SubText.Text = string.IsNullOrWhiteSpace(snap.ErrorText) ? snap.StatusText : snap.ErrorText;
                 break;
         }
 
-        // Update 10 animated voice level bars
         var src = snap.SpectrumBars;
+        bool isLive = snap.IndicatorState == MicIndicatorState.Live;
+        for (int i = 0; i < _barTarget.Length; i++)
+        {
+            if (!isLive || src.Length == 0)
+            {
+                _barTarget[i] = 0.12;
+            }
+            else
+            {
+                int idx = Math.Min(src.Length - 1, (int)((double)i / _barTarget.Length * src.Length));
+                _barTarget[i] = Math.Clamp(0.14 + src[idx] * 0.95, 0.12, 1.0);
+            }
+        }
+    }
+
+    private void ApplyVisualTone(MicIndicatorState state)
+    {
+        WpfBrush dot = state switch
+        {
+            MicIndicatorState.Live => SageBrush,
+            MicIndicatorState.Standby => BrandBrush,
+            MicIndicatorState.PausedYielded or MicIndicatorState.Muted => AmberBrush,
+            MicIndicatorState.Error => CrimsonBrush,
+            _ => MutedBrush
+        };
+        StatusDot.Fill = dot;
+        PulseRing.Fill = dot;
+        PulseRing.Opacity = state == MicIndicatorState.Live ? 0.35 : 0.0;
+
+        PillBorder.BorderBrush = state switch
+        {
+            MicIndicatorState.Live => new SolidColorBrush(WpfColor.FromArgb(115, 52, 211, 153)),
+            MicIndicatorState.Standby => new SolidColorBrush(WpfColor.FromArgb(120, 217, 119, 87)),
+            MicIndicatorState.PausedYielded or MicIndicatorState.Muted => new SolidColorBrush(WpfColor.FromArgb(140, 245, 158, 11)),
+            MicIndicatorState.Error => new SolidColorBrush(WpfColor.FromArgb(180, 239, 68, 68)),
+            _ => new SolidColorBrush(WpfColor.FromArgb(65, 250, 248, 245))
+        };
+
+        MuteBtn.Background = state == MicIndicatorState.Muted
+            ? new SolidColorBrush(WpfColor.FromArgb(65, 245, 158, 11))
+            : new SolidColorBrush(WpfColor.FromArgb(26, 250, 248, 245));
+    }
+
+    private void StepBars()
+    {
+        bool isLive = _lastState == MicIndicatorState.Live;
         for (int i = 0; i < _bars.Length; i++)
         {
-            float lvl = i < src.Length ? src[i] : 0f;
-            if (snap.IndicatorState != MicIndicatorState.Live) lvl = 0f;
-            _bars[i].Height = 3 + lvl * 19;
-            _bars[i].Fill = lvl > 0.78f ? AmberBrush : (lvl > 0.06f ? GreenBrush : DimBarBrush);
+            double target = _barTarget[i];
+            double cur = _barDisplay[i];
+            cur += (target - cur) * (target > cur ? 0.35 : 0.16);
+            _barDisplay[i] = cur;
+
+            _bars[i].Height = Math.Max(3, cur * 20.0);
+            _bars[i].Fill = !isLive ? DimBarBrush : (cur > 0.72 ? BrandBrush : SageBrush);
         }
     }
 
     private void Root_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.OriginalSource is FrameworkElement fe && fe.Name == "MuteBtn") return;
+        if (e.OriginalSource is DependencyObject dep)
+        {
+            DependencyObject? cur = dep;
+            while (cur != null)
+            {
+                if (cur is System.Windows.Controls.Button) return;
+                cur = VisualTreeHelper.GetParent(cur);
+            }
+        }
         try
         {
             DragMove();

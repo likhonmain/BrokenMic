@@ -14,6 +14,7 @@ using Xunit.Abstractions;
 
 namespace BrokenMic.Tests;
 
+[Collection("LiveHardware")]
 public class OrchestratorTests
 {
     private readonly ITestOutputHelper _out;

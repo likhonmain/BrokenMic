@@ -81,6 +81,7 @@ class BrokenMicService : Service() {
     @Volatile private var pcCaptureReason = ""
     @Volatile private var phoneMuted = false
     @Volatile private var lastNotifUpdateMs = 0L
+    @Volatile private var lastNotifSignature = ""
     @Volatile private var lastStatusPushMs = 0L
 
     override fun onCreate() {
@@ -361,7 +362,8 @@ class BrokenMicService : Service() {
                     notif,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 )
-            } catch (_: Throwable) {
+            } catch (t: Throwable) {
+                android.util.Log.w("BrokenMic", "promoteToMicrophoneForeground failed: ${t.message}")
                 try { startForeground(NOTIF_ID, notif) } catch (_: Throwable) {}
             }
         }
@@ -503,8 +505,12 @@ class BrokenMicService : Service() {
     }
 
     private fun refreshNotification(force: Boolean) {
+        val st = _state.value
+        val sig = "${st.isYielded}|${st.isMuted}|${st.isLiveStreaming}|${st.connected}|${st.statusDetail}|$phoneMuted"
         val now = System.currentTimeMillis()
+        if (!force && sig == lastNotifSignature) return
         if (!force && now - lastNotifUpdateMs < 900L) return
+        lastNotifSignature = sig
         lastNotifUpdateMs = now
         try {
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

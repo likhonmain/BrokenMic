@@ -118,9 +118,10 @@ Even if you're **mid-call on your PC** and a phone call arrives or you record a 
 2. **Android 14–16 Screen-Off Capture:** Hooks `ActiveServices` strictly for `com.likhon.brokenmic` so Windows On-Demand capture works seamlessly even while your phone sits locked on your desk.
 3. **Zero-Root Fallback:** Still works on non-rooted phones using `AudioRecordingCallback`, `TelephonyCallback`, and `AudioManager.OnModeChangedListener`.
 
-### 📊 Live Visual Feedback Everywhere
-* **PC Auto-Appearing Floating Live Pill:** Sleek, focus-safe (`WS_EX_NOACTIVATE`), draggable dark HUD that pops up **only** when a Windows app is recording or an alert occurs — showing **10 animated real-time voice bars**, active transport, live RTT, Windows app name, and 1-click mute.
-* **Color-Coded System Tray Icon:** `Gray` = OFF · `Cyan` = Standby (mic free) · `Green` = LIVE · `Amber` = Yielded/Muted · `Red` = Alert/Error (+ Windows toast).
+### 📊 Live Visual Feedback &amp; Native Windows 11 Glass UX
+* **Warm Obsidian Glass Control Deck:** Frameless rounded tray-first desktop popover (single-click tray icon to toggle, dark-themed tray menu, custom `BrokenMic.ico`, 1-click **Pin to Windows Start Menu**, 28-bar 60 fps acoustic visualizer, and 3 clean tabs with zero clutter).
+* **PC Auto-Appearing Floating Live Pill:** Focus-safe (`WS_EX_NOACTIVATE`), draggable warm obsidian glass HUD that pops up **only** when a Windows app is recording or when you toggle hotkeys — showing 12 smooth acoustic bars, active transport, live RTT, app name, and 1-click mute.
+* **Color-Coded System Tray Icon:** `Stone Gray` = OFF · `Terracotta` = Standby (mic free) · `Sage Green` = LIVE · `Amber` = Yielded/Muted · `Crimson` = Alert/Error.
 * **Mobile Indicators:** Rich ongoing notification with **Mute** &amp; **Turn Off** buttons, toggleable floating live pill when PC is capturing, optional gentle haptic buzz on start/stop, and **2 Quick Settings tiles** (`BrokenMic` Master ON/OFF &amp; `Remote Mic`).
 
 ### 🎛️ Multi-Phone Friendly &amp; Clean Raw Voice Default
@@ -169,11 +170,12 @@ Every figure below was **measured directly on real hardware** (**Windows 11 25H2
 4. Flip **BrokenMic ON** — it auto-discovers your PC and enters **Standby**!
 
 ### Daily Shortcuts
-* **`Ctrl + Alt + M`** — Global mute/unmute hotkey anywhere on Windows.
-* **Click `M` on Floating HUD Pill** — Quick mute/unmute on PC.
-* **Tap Floating Phone Pill** — Quick mute/unmute on Android.
+* **`Ctrl + Alt + P`** — Global **Power ON / OFF** hotkey anywhere on Windows *(shows a 1.8 s glass HUD confirmation pill)*.
+* **`Ctrl + Alt + M`** — Global **Mute / Unmute** hotkey anywhere on Windows.
+* **`Ctrl + Alt + B`** — **Summon / Hide** the BrokenMic glass window from anywhere.
+* **Single-Click Tray Icon** — Toggle the tray-docked glass control deck.
 * **Quick Settings `BrokenMic` Tile** — 1-tap Master ON/OFF on any phone.
-* **Quick Settings `Remote Mic` Tile** — Allow Tailscale streaming when away from your room.
+* **Quick Settings `Remote Mic` Tile** — Toggle Tailscale streaming when away from your room.
 
 ---
 

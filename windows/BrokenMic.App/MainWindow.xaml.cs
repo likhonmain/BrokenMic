@@ -5,13 +5,17 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Shapes;
+using System.Windows.Threading;
 using BrokenMic.Core.Audio;
 using BrokenMic.Core.Protocol;
 using BrokenMic.Core.Transports;
 using QRCoder;
 using WpfBrush = System.Windows.Media.Brush;
 using WpfColor = System.Windows.Media.Color;
+using WpfRect = System.Windows.Shapes.Rectangle;
 
 namespace BrokenMic.App;
 
@@ -19,42 +23,168 @@ public partial class MainWindow : Window
 {
     private readonly TransportOrchestrator _orchestrator;
     private readonly Action<string, string, bool> _toast;
+    private readonly Action<string, string, MicIndicatorState> _quickBanner;
+
+    private readonly WpfRect[] _visBars = new WpfRect[28];
+    private readonly double[] _visDisplay = new double[28];
+    private readonly double[] _visTarget = new double[28];
+    private readonly DispatcherTimer _animTimer;
+
     private bool _loadingUi = true;
     private bool _allowClose;
+    private bool _pulseRunning;
+    private Storyboard? _pulseStoryboard;
+    private MicIndicatorState _lastIndicatorState = MicIndicatorState.Disconnected;
 
-    private static readonly WpfBrush GreenBrush = new SolidColorBrush(WpfColor.FromRgb(34, 197, 94));
-    private static readonly WpfBrush CyanBrush = new SolidColorBrush(WpfColor.FromRgb(56, 189, 248));
+    private static readonly WpfBrush BrandBrush = new SolidColorBrush(WpfColor.FromRgb(217, 119, 87));
+    private static readonly WpfBrush SageBrush = new SolidColorBrush(WpfColor.FromRgb(52, 211, 153));
     private static readonly WpfBrush AmberBrush = new SolidColorBrush(WpfColor.FromRgb(245, 158, 11));
-    private static readonly WpfBrush RedBrush = new SolidColorBrush(WpfColor.FromRgb(239, 68, 68));
-    private static readonly WpfBrush GrayBrush = new SolidColorBrush(WpfColor.FromRgb(100, 116, 139));
+    private static readonly WpfBrush CrimsonBrush = new SolidColorBrush(WpfColor.FromRgb(239, 68, 68));
+    private static readonly WpfBrush MutedBrush = new SolidColorBrush(WpfColor.FromRgb(122, 117, 110));
+    private static readonly WpfBrush IdleBarBrush = new SolidColorBrush(WpfColor.FromArgb(42, 250, 248, 245));
+    private static readonly WpfBrush OffPowerBg = new SolidColorBrush(WpfColor.FromArgb(24, 250, 248, 245));
 
-    public MainWindow(TransportOrchestrator orchestrator, Action<string, string, bool> toast)
+    public MainWindow(
+        TransportOrchestrator orchestrator,
+        Action<string, string, bool> toast,
+        Action<string, string, MicIndicatorState> quickBanner)
     {
         InitializeComponent();
         _orchestrator = orchestrator;
         _toast = toast;
+        _quickBanner = quickBanner;
+
+        BuildVisualizerBars();
+        BuildPulseStoryboard();
+
+        _animTimer = new DispatcherTimer(DispatcherPriority.Render)
+        {
+            Interval = TimeSpan.FromMilliseconds(16) // ~60 fps smooth visualizer interpolation
+        };
+        _animTimer.Tick += (_, _) => StepVisualizerFrame();
 
         Loaded += MainWindow_Loaded;
         SourceInitialized += MainWindow_SourceInitialized;
+        IsVisibleChanged += (_, _) =>
+        {
+            if (IsVisible) _animTimer.Start();
+            else _animTimer.Stop();
+        };
+    }
+
+    private void BuildVisualizerBars()
+    {
+        VisualizerGrid.Children.Clear();
+        for (int i = 0; i < _visBars.Length; i++)
+        {
+            var bar = new WpfRect
+            {
+                Width = 4.5,
+                Height = 4,
+                RadiusX = 2.25,
+                RadiusY = 2.25,
+                Fill = IdleBarBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = System.Windows.HorizontalAlignment.Center
+            };
+            _visBars[i] = bar;
+            _visDisplay[i] = 0.08;
+            _visTarget[i] = 0.08;
+            VisualizerGrid.Children.Add(bar);
+        }
+    }
+
+    private void BuildPulseStoryboard()
+    {
+        var sb = new Storyboard { RepeatBehavior = RepeatBehavior.Forever };
+
+        var sx = new DoubleAnimation(1.0, 2.25, TimeSpan.FromMilliseconds(1600))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(sx, HeroPulseRing);
+        Storyboard.SetTargetProperty(sx, new PropertyPath("(UIElement.RenderTransform).(ScaleTransform.ScaleX)"));
+
+        var sy = new DoubleAnimation(1.0, 2.25, TimeSpan.FromMilliseconds(1600))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(sy, HeroPulseRing);
+        Storyboard.SetTargetProperty(sy, new PropertyPath("(UIElement.RenderTransform).(ScaleTransform.ScaleY)"));
+
+        var op = new DoubleAnimation(0.68, 0.0, TimeSpan.FromMilliseconds(1600))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        Storyboard.SetTarget(op, HeroPulseRing);
+        Storyboard.SetTargetProperty(op, new PropertyPath(OpacityProperty));
+
+        sb.Children.Add(sx);
+        sb.Children.Add(sy);
+        sb.Children.Add(op);
+        _pulseStoryboard = sb;
+    }
+
+    private void SetPulseActive(bool active)
+    {
+        if (active == _pulseRunning || _pulseStoryboard == null) return;
+        _pulseRunning = active;
+        if (active)
+        {
+            HeroPulseRing.Visibility = Visibility.Visible;
+            _pulseStoryboard.Begin(this, true);
+        }
+        else
+        {
+            _pulseStoryboard.Stop(this);
+            HeroPulseRing.Opacity = 0;
+            HeroPulseRing.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void MainWindow_SourceInitialized(object? sender, EventArgs e)
     {
-        var hwnd = new WindowInteropHelper(this).Handle;
-        var src = HwndSource.FromHwnd(hwnd);
-        src?.AddHook(WndProc);
-        NativeMethods.RegisterHotKey(hwnd, NativeMethods.HOTKEY_MUTE_ID,
-            NativeMethods.MOD_CONTROL | NativeMethods.MOD_ALT, NativeMethods.VK_M);
+        // Window uses WPF AllowsTransparency with custom 20px warm obsidian glass frame & soft shadow
+        // (guaranteed crisp rendering with zero Windows native caption button leaks).
     }
 
-    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    private void TitleBar_MouseLeftButtonDown(object sender, System.Windows.Input.MouseButtonEventArgs e)
     {
-        if (msg == NativeMethods.WM_HOTKEY && wParam.ToInt32() == NativeMethods.HOTKEY_MUTE_ID)
+        if (e.OriginalSource is DependencyObject dep)
         {
-            _orchestrator.SetPcMuted(!_orchestrator.PcMuted);
-            handled = true;
+            DependencyObject? cur = dep;
+            while (cur != null)
+            {
+                if (cur is System.Windows.Controls.Button) return;
+                cur = VisualTreeHelper.GetParent(cur);
+            }
         }
-        return IntPtr.Zero;
+        try { DragMove(); } catch { }
+    }
+
+    public void PositionWindowForDisplay()
+    {
+        var wa = SystemParameters.WorkArea;
+        if (_orchestrator.Config.DockNearTray)
+        {
+            Left = Math.Max(wa.Left + 12, wa.Right - Width - 14);
+            Top = Math.Max(wa.Top + 12, wa.Bottom - Height - 12);
+        }
+        else
+        {
+            Left = wa.Left + (wa.Width - Width) / 2;
+            Top = wa.Top + (wa.Height - Height) / 2;
+        }
+    }
+
+    public void SelectTabByName(string name)
+    {
+        if (name.Equals("audio", StringComparison.OrdinalIgnoreCase))
+            TabAudioRadio.IsChecked = true;
+        else if (name.Equals("connect", StringComparison.OrdinalIgnoreCase))
+            TabConnectRadio.IsChecked = true;
+        else
+            TabOverviewRadio.IsChecked = true;
     }
 
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
@@ -68,24 +198,23 @@ public partial class MainWindow : Window
         HighPassCheck.IsChecked = cfg.EnableHighPassFilter;
         NoiseGateCheck.IsChecked = cfg.EnableNoiseGate;
         HudEnabledCheck.IsChecked = cfg.EnableFloatingHud;
+        DockNearTrayCheck.IsChecked = cfg.DockNearTray;
         StartWithWinCheck.IsChecked = cfg.StartWithWindows;
+        StartMenuPinCheck.IsChecked = NativeMethods.IsStartMenuShortcutPresent();
 
+        UpdateRawVoiceBadge();
         RefreshVirtualMicStatus();
         RefreshNetworkAndQr();
         _loadingUi = false;
 
         UpdateFromSnapshot(_orchestrator.GetSnapshot());
+        _animTimer.Start();
     }
 
     public void ForceExit()
     {
         _allowClose = true;
-        try
-        {
-            var hwnd = new WindowInteropHelper(this).Handle;
-            NativeMethods.UnregisterHotKey(hwnd, NativeMethods.HOTKEY_MUTE_ID);
-        }
-        catch { }
+        _animTimer.Stop();
         Close();
     }
 
@@ -98,63 +227,176 @@ public partial class MainWindow : Window
         }
     }
 
-    public void UpdateFromSnapshot(LiveTelemetrySnapshot snap)
+    private void HideToTrayBtn_Click(object sender, RoutedEventArgs e) => Hide();
+
+    private void NavTab_Changed(object sender, RoutedEventArgs e)
     {
-        if (snap.MasterEnabled)
+        if (!IsLoaded) return;
+
+        OverviewPanel.Visibility = Visibility.Collapsed;
+        AudioPanel.Visibility = Visibility.Collapsed;
+        ConnectPanel.Visibility = Visibility.Collapsed;
+
+        StackPanel activePanel;
+        TranslateTransform slide;
+        if (TabAudioRadio.IsChecked == true)
         {
-            MasterPowerBtn.Content = "●  POWER ON";
-            MasterPowerBtn.Background = new SolidColorBrush(WpfColor.FromRgb(21, 128, 61));
-            MasterPowerBtn.BorderBrush = GreenBrush;
+            activePanel = AudioPanel;
+            slide = AudioSlide;
+        }
+        else if (TabConnectRadio.IsChecked == true)
+        {
+            activePanel = ConnectPanel;
+            slide = ConnectSlide;
+            RefreshNetworkAndQr();
         }
         else
         {
-            MasterPowerBtn.Content = "○  POWER OFF";
-            MasterPowerBtn.Background = new SolidColorBrush(WpfColor.FromRgb(51, 65, 85));
-            MasterPowerBtn.BorderBrush = GrayBrush;
+            activePanel = OverviewPanel;
+            slide = OverviewSlide;
         }
 
-        MuteToggleBtn.Content = snap.PcMuted ? "Unmute (Ctrl+Alt+M)" : "Mute (Ctrl+Alt+M)";
-        MuteToggleBtn.Background = snap.PcMuted
-            ? new SolidColorBrush(WpfColor.FromRgb(180, 83, 9))
-            : new SolidColorBrush(WpfColor.FromRgb(30, 37, 51));
+        activePanel.Visibility = Visibility.Visible;
+        activePanel.Opacity = 0;
+        slide.Y = 6;
 
-        MainStatusDot.Fill = snap.IndicatorState switch
+        var fade = new DoubleAnimation(0, 1, TimeSpan.FromMilliseconds(180))
         {
-            MicIndicatorState.Live => GreenBrush,
-            MicIndicatorState.Standby => CyanBrush,
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        var move = new DoubleAnimation(6, 0, TimeSpan.FromMilliseconds(190))
+        {
+            EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut }
+        };
+        activePanel.BeginAnimation(OpacityProperty, fade);
+        slide.BeginAnimation(TranslateTransform.YProperty, move);
+    }
+
+    public void UpdateFromSnapshot(LiveTelemetrySnapshot snap)
+    {
+        _lastIndicatorState = snap.IndicatorState;
+
+        // Master Power Tactile Pebble Pill
+        if (snap.MasterEnabled)
+        {
+            MasterPowerLabel.Text = "ON";
+            MasterPowerBtn.Background = BrandBrush;
+            MasterPowerBtn.Foreground = System.Windows.Media.Brushes.White;
+        }
+        else
+        {
+            MasterPowerLabel.Text = "OFF";
+            MasterPowerBtn.Background = OffPowerBg;
+            MasterPowerBtn.Foreground = MutedBrush;
+        }
+
+        // Mute Pill
+        MuteToggleLabel.Text = snap.PcMuted ? "Unmute" : "Mute";
+        MuteToggleBtn.Background = snap.PcMuted
+            ? (WpfBrush)FindResource("BrushAmberSoft")
+            : new SolidColorBrush(WpfColor.FromArgb(20, 250, 248, 245));
+        MuteToggleBtn.BorderBrush = snap.PcMuted
+            ? AmberBrush
+            : (WpfBrush)FindResource("BrushSpecularBorder");
+
+        // Status Beacon, Pulse & Badge
+        WpfBrush dotBrush = snap.IndicatorState switch
+        {
+            MicIndicatorState.Live => SageBrush,
+            MicIndicatorState.Standby => BrandBrush,
             MicIndicatorState.PausedYielded or MicIndicatorState.Muted => AmberBrush,
-            MicIndicatorState.Error => RedBrush,
-            _ => GrayBrush
+            MicIndicatorState.Error => CrimsonBrush,
+            _ => MutedBrush
+        };
+        HeroStatusDot.Fill = dotBrush;
+        HeroPulseRing.Fill = dotBrush;
+        HeroBadgeText.Foreground = dotBrush;
+        SetPulseActive(snap.IndicatorState == MicIndicatorState.Live);
+
+        HeroBadgeText.Text = snap.IndicatorState switch
+        {
+            MicIndicatorState.Live => "LIVE STREAMING",
+            MicIndicatorState.Standby => "STANDBY · MIC FREE",
+            MicIndicatorState.PausedYielded => "PAUSED · YIELDED",
+            MicIndicatorState.Muted => "MICROPHONE MUTED",
+            MicIndicatorState.Error => "ATTENTION NEEDED",
+            MicIndicatorState.MasterOff => "POWER OFF",
+            _ => "READY · LISTENING"
         };
 
-        MainStatusText.Text = snap.StatusText;
+        MainStatusText.Text = snap.IndicatorState switch
+        {
+            MicIndicatorState.Live => string.IsNullOrWhiteSpace(snap.ActivePhoneName) ? "Live Audio" : snap.ActivePhoneName,
+            MicIndicatorState.Standby => string.IsNullOrWhiteSpace(snap.ActivePhoneName) ? "Phone Ready" : $"{snap.ActivePhoneName} Ready",
+            MicIndicatorState.MasterOff => "BrokenMic Disconnected",
+            _ => snap.StatusText
+        };
+
         MainSubStatusText.Text = snap.IndicatorState switch
         {
-            MicIndicatorState.MasterOff => "BrokenMic is OFF. Click POWER ON to resume.",
-            MicIndicatorState.Live => $"Receiving 48 kHz {snap.ActiveCodec} mic audio • Active app: {(string.IsNullOrWhiteSpace(snap.ActiveWindowsApp) ? "Always Active" : snap.ActiveWindowsApp)}",
-            MicIndicatorState.Standby => "Standby: Phone mic is completely closed & free for Messenger/calls.",
-            MicIndicatorState.PausedYielded => "Phone automatically yielded mic to another Android app — will resume automatically.",
-            MicIndicatorState.Error => string.IsNullOrWhiteSpace(snap.ErrorText) ? "Check phone connection or toggle BrokenMic ON on your phone." : snap.ErrorText,
-            _ => "Listening over USB / LAN Wi-Fi / Tailscale / Bluetooth — turn ON BrokenMic on your phone."
+            MicIndicatorState.MasterOff => "Click ON or press Ctrl+Alt+P anywhere in Windows.",
+            MicIndicatorState.Live => $"48 kHz {snap.ActiveCodec} raw voice → {(string.IsNullOrWhiteSpace(snap.ActiveWindowsApp) ? "Always On" : snap.ActiveWindowsApp)}",
+            MicIndicatorState.Standby => "Phone mic is completely closed & free for calls / Messenger.",
+            MicIndicatorState.PausedYielded => "Phone yielded mic to another Android app — auto-resumes when done.",
+            MicIndicatorState.Muted => "Press Ctrl+Alt+M or click Unmute to resume mic audio.",
+            MicIndicatorState.Error => string.IsNullOrWhiteSpace(snap.ErrorText) ? "Check phone connection or toggle BrokenMic ON on Android." : snap.ErrorText,
+            _ => "Listening over USB · Wi-Fi · Tailscale · Bluetooth"
         };
 
-        DbReadoutText.Text = $"{snap.DbFs:F1} dBFS";
-        double norm = Math.Clamp((snap.DbFs + 60.0) / 56.0, 0.0, 1.0);
-        if (snap.IndicatorState != MicIndicatorState.Live) norm = 0;
-        double maxWidth = Math.Max(100, ActualWidth - 90);
-        MeterFillBar.Width = norm * maxWidth;
-        MeterFillBar.Background = norm > 0.85 ? RedBrush : (norm > 0.65 ? AmberBrush : GreenBrush);
+        DbReadoutText.Text = snap.IndicatorState == MicIndicatorState.Live ? $"{snap.DbFs:F1} dB" : "-96.0 dB";
 
-        MetricTransport.Text = ProtocolConstants.TransportShortName(snap.ActiveTransport);
+        // Feed 28 visualizer bar targets from 10-band spectrum + smooth symmetric bell curve
+        var src = snap.SpectrumBars;
+        bool isLive = snap.IndicatorState == MicIndicatorState.Live;
+        for (int i = 0; i < _visTarget.Length; i++)
+        {
+            if (!isLive || src.Length == 0)
+            {
+                _visTarget[i] = 0.08;
+            }
+            else
+            {
+                double pos = (double)i / (_visTarget.Length - 1) * (src.Length - 1);
+                int idx0 = (int)pos;
+                int idx1 = Math.Min(idx0 + 1, src.Length - 1);
+                double frac = pos - idx0;
+                double val = src[idx0] * (1.0 - frac) + src[idx1] * frac;
+                double centerWeight = 1.0 - Math.Abs((i - 13.5) / 13.5) * 0.42;
+                _visTarget[i] = Math.Clamp(0.10 + val * centerWeight * 1.15, 0.08, 1.0);
+            }
+        }
+
+        // Telemetry Wells
+        MetricTransport.Text = snap.MasterEnabled && snap.ActiveTransport != TransportKind.None
+            ? ProtocolConstants.TransportShortName(snap.ActiveTransport)
+            : "—";
         MetricRtt.Text = snap.RttMs > 0 ? $"{snap.RttMs:F1} ms" : "—";
         MetricJitter.Text = snap.PacketsReceived > 0 ? $"{snap.JitterMs:F1} ms" : "—";
-        MetricLoss.Text = $"{snap.PacketLossPct:F1}%";
-        MetricCodecMs.Text = snap.PacketsReceived > 0
-            ? $"{snap.DecodeMs:F2} / {snap.PhoneEncodeUs / 1000.0:F2} ms"
-            : "—";
+        MetricLoss.Text = snap.PacketsReceived > 0 ? $"{snap.PacketLossPct:F1}%" : "—";
+        CodecPerfText.Text = snap.PacketsReceived > 0
+            ? $"DEC {snap.DecodeMs:F2}ms · ENC {snap.PhoneEncodeUs / 1000.0:F2}ms"
+            : "";
 
         RebuildPhonesList(snap.ConnectedPhones);
-        UpdateNetInfoLabel(snap);
+        UpdateNetInfoLabel();
+    }
+
+    private void StepVisualizerFrame()
+    {
+        bool isLive = _lastIndicatorState == MicIndicatorState.Live;
+        for (int i = 0; i < _visBars.Length; i++)
+        {
+            double target = _visTarget[i];
+            double cur = _visDisplay[i];
+            double alpha = target > cur ? 0.36 : 0.14;
+            cur += (target - cur) * alpha;
+            _visDisplay[i] = cur;
+
+            _visBars[i].Height = Math.Max(4, cur * 33.0);
+            _visBars[i].Fill = !isLive
+                ? IdleBarBrush
+                : (cur > 0.72 ? BrandBrush : SageBrush);
+        }
     }
 
     private void RebuildPhonesList(List<ConnectedPhoneInfo> phones)
@@ -166,69 +408,128 @@ public partial class MainWindow : Window
         {
             var card = new Border
             {
-                Background = new SolidColorBrush(phone.IsActive ? WpfColor.FromRgb(22, 42, 36) : WpfColor.FromRgb(20, 25, 35)),
-                BorderBrush = new SolidColorBrush(phone.IsActive ? WpfColor.FromRgb(34, 197, 94) : WpfColor.FromRgb(45, 55, 72)),
+                Background = phone.IsActive
+                    ? (WpfBrush)FindResource("BrushBrandSoft")
+                    : (WpfBrush)FindResource("BrushWellRecessed"),
+                BorderBrush = phone.IsActive
+                    ? (WpfBrush)FindResource("BrushBrandBorder")
+                    : (WpfBrush)FindResource("BrushHairline"),
                 BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(10, 8, 10, 8),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(11, 9, 11, 9),
                 Margin = new Thickness(0, 0, 0, 6)
             };
 
             var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            var left = new StackPanel();
-            string roleBadge = phone.IsActive ? "ACTIVE" : "STANDBY";
-            string primaryTag = phone.IsPrimary ? " ★ Primary" : "";
-            string bat = phone.BatteryPct >= 0 ? $" • {phone.BatteryPct}%" : "";
-            left.Children.Add(new TextBlock
+            // Phone glyph icon tile
+            var iconBox = new Border
             {
-                Text = $"{phone.DeviceName}  [{roleBadge}]{primaryTag}",
-                Foreground = new SolidColorBrush(WpfColor.FromRgb(241, 245, 249)),
+                Width = 30,
+                Height = 30,
+                CornerRadius = new CornerRadius(9),
+                Background = phone.IsActive ? BrandBrush : new SolidColorBrush(WpfColor.FromArgb(20, 250, 248, 245)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0),
+                Child = new TextBlock
+                {
+                    Text = phone.IsActive ? "●" : "○",
+                    Foreground = phone.IsActive ? System.Windows.Media.Brushes.White : MutedBrush,
+                    FontSize = 11,
+                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                }
+            };
+            Grid.SetColumn(iconBox, 0);
+            grid.Children.Add(iconBox);
+
+            var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var titleRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+            titleRow.Children.Add(new TextBlock
+            {
+                Text = phone.DeviceName,
+                Foreground = (WpfBrush)FindResource("BrushTextPrimary"),
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 13
             });
-            left.Children.Add(new TextBlock
-            {
-                Text = $"{ProtocolConstants.TransportShortName(phone.Transport)} • {phone.RttMs:F1} ms{bat}" +
-                       (phone.IsYielded ? $" • Yielded to {phone.YieldedBy}" : ""),
-                Foreground = new SolidColorBrush(WpfColor.FromRgb(148, 163, 184)),
-                FontSize = 11
-            });
-            Grid.SetColumn(left, 0);
-            grid.Children.Add(left);
 
-            var btns = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var badgeBorder = new Border
+            {
+                Background = phone.IsActive ? (WpfBrush)FindResource("BrushSageSoft") : new SolidColorBrush(WpfColor.FromArgb(18, 250, 248, 245)),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(6, 1.5, 6, 1.5),
+                Margin = new Thickness(7, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock
+                {
+                    Text = phone.IsActive ? "ACTIVE" : "STANDBY",
+                    FontFamily = (System.Windows.Media.FontFamily)FindResource("FontMono"),
+                    FontSize = 9,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = phone.IsActive ? SageBrush : MutedBrush
+                }
+            };
+            titleRow.Children.Add(badgeBorder);
+            mid.Children.Add(titleRow);
+
+            string bat = phone.BatteryPct >= 0 ? $" · {phone.BatteryPct}%" : "";
+            string yieldTxt = phone.IsYielded ? $" · Yielded ({phone.YieldedBy})" : "";
+            mid.Children.Add(new TextBlock
+            {
+                Text = $"{ProtocolConstants.TransportShortName(phone.Transport)} · {phone.RttMs:F0} ms{bat}{yieldTxt}",
+                FontFamily = (System.Windows.Media.FontFamily)FindResource("FontMono"),
+                Foreground = (WpfBrush)FindResource("BrushTextSecondary"),
+                FontSize = 10.5,
+                Margin = new Thickness(0, 2, 0, 0)
+            });
+            Grid.SetColumn(mid, 1);
+            grid.Children.Add(mid);
+
+            var right = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             if (!phone.IsActive)
             {
                 var useBtn = new System.Windows.Controls.Button
                 {
                     Content = "Use Now",
-                    Style = (Style)FindResource("PillBtn"),
+                    Style = (Style)FindResource("PebbleSecondaryBtn"),
                     Padding = new Thickness(10, 4, 10, 4),
                     Margin = new Thickness(6, 0, 0, 0)
                 };
                 string id = phone.DeviceId;
                 useBtn.Click += (_, _) => _orchestrator.SwitchActivePhone(id);
-                btns.Children.Add(useBtn);
+                right.Children.Add(useBtn);
             }
-            if (!phone.IsPrimary)
+            if (phone.IsPrimary)
+            {
+                right.Children.Add(new TextBlock
+                {
+                    Text = "★ Primary",
+                    FontFamily = (System.Windows.Media.FontFamily)FindResource("FontMono"),
+                    FontSize = 10.5,
+                    Foreground = BrandBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(8, 0, 0, 0)
+                });
+            }
+            else if (phones.Count > 1)
             {
                 var starBtn = new System.Windows.Controls.Button
                 {
                     Content = "★ Primary",
-                    Style = (Style)FindResource("PillBtn"),
-                    Padding = new Thickness(10, 4, 10, 4),
+                    Style = (Style)FindResource("PebbleSecondaryBtn"),
+                    Padding = new Thickness(9, 4, 9, 4),
                     Margin = new Thickness(6, 0, 0, 0)
                 };
                 string id = phone.DeviceId;
                 starBtn.Click += (_, _) => _orchestrator.SetPrimaryPhone(id);
-                btns.Children.Add(starBtn);
+                right.Children.Add(starBtn);
             }
 
-            Grid.SetColumn(btns, 1);
-            grid.Children.Add(btns);
+            Grid.SetColumn(right, 2);
+            grid.Children.Add(right);
             card.Child = grid;
             PhonesListPanel.Children.Add(card);
         }
@@ -239,11 +540,42 @@ public partial class MainWindow : Window
         var health = VirtualCableHelper.GetVirtualMicHealth();
         VbCableBanner.Visibility = health.DriverInstalled ? Visibility.Collapsed : Visibility.Visible;
         SpeakerWarnBanner.Visibility = health.WindowsDefaultOutputHijacked ? Visibility.Visible : Visibility.Collapsed;
-        VirtualMicStatusText.Text = health.Summary;
-        VirtualMicStatusText.Foreground = health.DriverInstalled ? GreenBrush : AmberBrush;
-        RenameMicBtn.Visibility = (health.DriverInstalled && !health.RenamedToBrokenMic)
+
+        VirtualMicTitleText.Text = health.DriverInstalled
+            ? (health.RenamedToBrokenMic ? "Broken Mic" : health.CaptureFriendlyName)
+            : "Virtual Mic Driver Missing";
+        AudioTabMicNameText.Text = health.DriverInstalled
+            ? health.CaptureFriendlyName
+            : "Not installed yet — click Install above";
+
+        DefaultInputPill.Visibility = health.DriverInstalled ? Visibility.Visible : Visibility.Collapsed;
+        DefaultInputPillText.Text = health.IsDefaultInput ? "DEFAULT INPUT" : "SET AS DEFAULT";
+        DefaultInputPill.Background = health.IsDefaultInput
+            ? (WpfBrush)FindResource("BrushSageSoft")
+            : (WpfBrush)FindResource("BrushAmberSoft");
+        DefaultInputPillText.Foreground = health.IsDefaultInput ? SageBrush : AmberBrush;
+
+        VirtualMicStatusText.Text = health.DriverInstalled
+            ? (health.IsDefaultInput
+                ? "Input-only · Laptop speakers & earbuds stay untouched"
+                : "Select it under Windows Sound Settings → Input")
+            : "Install VB-CABLE once to expose 'Broken Mic' to Windows apps";
+
+        var showRename = (health.DriverInstalled && !health.RenamedToBrokenMic)
             ? Visibility.Visible
             : Visibility.Collapsed;
+        RenameMicBtn.Visibility = showRename;
+        RenameMicBtnAudioTab.Visibility = showRename;
+    }
+
+    private void UpdateRawVoiceBadge()
+    {
+        bool raw = HighPassCheck.IsChecked != true && NoiseGateCheck.IsChecked != true;
+        RawSignalPillText.Text = raw ? "● RAW CLEAN VOICE" : "● OPTIONAL FILTER ON";
+        RawSignalPill.Background = raw
+            ? (WpfBrush)FindResource("BrushSageSoft")
+            : (WpfBrush)FindResource("BrushBrandSoft");
+        RawSignalPillText.Foreground = raw ? SageBrush : BrandBrush;
     }
 
     private void RefreshNetworkAndQr()
@@ -255,7 +587,8 @@ public partial class MainWindow : Window
             using var gen = new QRCodeGenerator();
             using var data = gen.CreateQrCode(json, QRCodeGenerator.ECCLevel.M);
             using var png = new PngByteQRCode(data);
-            byte[] bytes = png.GetGraphic(8);
+            // Warm obsidian modules on warm linen background (#1E1C1A on #F6F2EC)
+            byte[] bytes = png.GetGraphic(8, [0x1E, 0x1C, 0x1A, 0xFF], [0xF6, 0xF2, 0xEC, 0xFF], drawQuietZones: false);
             var img = new BitmapImage();
             using (var ms = new MemoryStream(bytes))
             {
@@ -268,28 +601,35 @@ public partial class MainWindow : Window
         }
         catch { }
 
-        UpdateNetInfoLabel(_orchestrator.GetSnapshot());
+        UpdateNetInfoLabel();
     }
 
-    private void UpdateNetInfoLabel(LiveTelemetrySnapshot snap)
+    private void UpdateNetInfoLabel()
     {
         string lan = string.IsNullOrWhiteSpace(_orchestrator.CurrentLanIp) ? "(not found)" : _orchestrator.CurrentLanIp;
         string ts = string.IsNullOrWhiteSpace(_orchestrator.CurrentTailscaleIp) ? "(sign in to Tailscale)" : _orchestrator.CurrentTailscaleIp;
         string btMac = string.IsNullOrWhiteSpace(_orchestrator.CurrentBtMac) ? "(unknown)" : _orchestrator.CurrentBtMac;
         NetInfoText.Text =
-            $"PC Name:   {Environment.MachineName}\n" +
-            $"LAN Wi-Fi: {lan}:{_orchestrator.Config.UdpPort}\n" +
-            $"Tailscale: {ts}\n" +
-            $"USB ADB:   tcp:{_orchestrator.Config.TcpPort} (auto)\n" +
-            $"BT RFCOMM: {(_orchestrator.BtServerRunning ? "Listening (pair phone once)" : _orchestrator.BtStatus)}\n" +
-            $"BT MAC:    {btMac}";
+            $"LAN Wi-Fi  {lan}:{_orchestrator.Config.UdpPort}\n" +
+            $"Tailscale  {ts}\n" +
+            $"USB ADB    tcp:{_orchestrator.Config.TcpPort} (auto)\n" +
+            $"BT MAC     {btMac}";
     }
 
     private void MasterPowerBtn_Click(object sender, RoutedEventArgs e)
-        => _orchestrator.SetMasterEnabled(!_orchestrator.MasterEnabled);
+    {
+        bool next = !_orchestrator.MasterEnabled;
+        _orchestrator.SetMasterEnabled(next);
+        _quickBanner(next ? "BrokenMic ON" : "BrokenMic OFF",
+            next ? "Ready in Standby · Ctrl+Alt+P" : "Phone mic disconnected · Ctrl+Alt+P",
+            next ? MicIndicatorState.Standby : MicIndicatorState.MasterOff);
+    }
 
     private void MuteToggleBtn_Click(object sender, RoutedEventArgs e)
-        => _orchestrator.SetPcMuted(!_orchestrator.PcMuted);
+    {
+        bool next = !_orchestrator.PcMuted;
+        _orchestrator.SetPcMuted(next);
+    }
 
     private void CaptureMode_Changed(object sender, RoutedEventArgs e)
     {
@@ -297,6 +637,11 @@ public partial class MainWindow : Window
         _orchestrator.SetCaptureMode(ModeAlwaysRadio.IsChecked == true
             ? CaptureMode.AlwaysActive
             : CaptureMode.AutoOnDemand);
+    }
+
+    private void ResetGainBtn_Click(object sender, RoutedEventArgs e)
+    {
+        GainSlider.Value = 1.0;
     }
 
     private void DspSetting_Changed(object sender, RoutedEventArgs e)
@@ -309,29 +654,52 @@ public partial class MainWindow : Window
         _orchestrator.Config.EnableNoiseGate = NoiseGateCheck.IsChecked == true;
         _orchestrator.Config.Save();
         _orchestrator.ApplyDspConfig();
+        UpdateRawVoiceBadge();
     }
 
     private void UiPref_Changed(object sender, RoutedEventArgs e)
     {
         if (_loadingUi) return;
         _orchestrator.Config.EnableFloatingHud = HudEnabledCheck.IsChecked == true;
+        _orchestrator.Config.DockNearTray = DockNearTrayCheck.IsChecked == true;
         _orchestrator.Config.StartWithWindows = StartWithWinCheck.IsChecked == true;
         _orchestrator.Config.Save();
         NativeMethods.SetStartWithWindows(_orchestrator.Config.StartWithWindows);
+        PositionWindowForDisplay();
+    }
+
+    private void StartMenuPin_Changed(object sender, RoutedEventArgs e)
+    {
+        if (_loadingUi) return;
+        bool enable = StartMenuPinCheck.IsChecked == true;
+        bool ok = NativeMethods.SetStartMenuShortcut(enable);
+        if (ok)
+        {
+            _toast("BrokenMic", enable ? "Pinned to Windows Start Menu — press Win and type BrokenMic!" : "Removed Start Menu shortcut.", false);
+        }
+        else
+        {
+            _loadingUi = true;
+            StartMenuPinCheck.IsChecked = !enable;
+            _loadingUi = false;
+            _toast("BrokenMic", "Could not update Start Menu shortcut.", true);
+        }
     }
 
     private async void RenameMicBtn_Click(object sender, RoutedEventArgs e)
     {
         RenameMicBtn.IsEnabled = false;
+        RenameMicBtnAudioTab.IsEnabled = false;
         var (ok, msg) = await Task.Run(() => VirtualCableHelper.RenameVirtualMicToBrokenMic());
         if (ok)
         {
-            await Task.Delay(500);
+            await Task.Delay(400);
             _orchestrator.ReinitializeVirtualMic();
         }
         RefreshVirtualMicStatus();
         _toast("BrokenMic", msg, !ok);
         RenameMicBtn.IsEnabled = true;
+        RenameMicBtnAudioTab.IsEnabled = true;
     }
 
     private async void InstallVbCableBtn_Click(object sender, RoutedEventArgs e)
@@ -356,7 +724,7 @@ public partial class MainWindow : Window
         bool copied = TryCopyToClipboardSafe(json);
         if (copied)
         {
-            CopyPairingBtn.Content = "Copied!";
+            CopyPairingBtn.Content = "Copied ✓";
             _toast("BrokenMic", "Pairing info copied to clipboard.", false);
             _ = Task.Delay(1800).ContinueWith(_ => Dispatcher.BeginInvoke(() => CopyPairingBtn.Content = "Copy Pairing Info"));
         }
