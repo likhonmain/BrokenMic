@@ -32,6 +32,8 @@ Shared framing used identically over **UDP** (LAN Wi-Fi, Tailscale) and **Stream
 - `0x0002`: `FLAG_MUTED` — Sender is muted (comfort silence)
 - `0x0004`: `FLAG_YIELDED` — Phone yielded mic to another Android app
 - `0x0008`: `FLAG_REMOTE` — Connected in Remote Tailscale Mode
+- `0x0010`: `FLAG_PC_WANT_CAPTURE` — Set on PC→Phone 1 s `PING` whenever PC actively wants audio (self-healing Standby recovery)
+- `0x0020`: `FLAG_ROLE_ACTIVE` — Set on PC→Phone 1 s `PING` when this phone is the currently active primary phone
 
 ## 2. Default Ports & UUIDs
 - **LAN / Tailscale Audio & Control UDP Port:** `48720`

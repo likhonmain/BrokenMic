@@ -22,7 +22,9 @@ public enum PacketFlags : ushort
     Fec = 0x0001,
     Muted = 0x0002,
     Yielded = 0x0004,
-    Remote = 0x0008
+    Remote = 0x0008,
+    PcWantCapture = 0x0010,
+    RoleActive = 0x0020
 }
 
 public enum TransportKind

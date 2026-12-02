@@ -36,18 +36,21 @@ public sealed class UdpAudioServer : IDisposable
 
         _audioLoop = Task.Run(() => AudioReceiveLoop(ct), ct);
 
-        try
+        if (discoveryPort > 0)
         {
-            _discoveryUdp = new UdpClient();
-            _discoveryUdp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
-            _discoveryUdp.Client.Bind(new IPEndPoint(IPAddress.Any, discoveryPort));
-            _discoveryUdp.EnableBroadcast = true;
-            DisableUdpConnReset(_discoveryUdp);
-            _discoveryLoop = Task.Run(() => DiscoveryReceiveLoop(ct), ct);
-        }
-        catch
-        {
-            // Non-fatal if discovery port is busy; direct IP/BLE still works
+            try
+            {
+                _discoveryUdp = new UdpClient();
+                _discoveryUdp.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                _discoveryUdp.Client.Bind(new IPEndPoint(IPAddress.Any, discoveryPort));
+                _discoveryUdp.EnableBroadcast = true;
+                DisableUdpConnReset(_discoveryUdp);
+                _discoveryLoop = Task.Run(() => DiscoveryReceiveLoop(ct), ct);
+            }
+            catch
+            {
+                // Non-fatal if discovery port is busy; direct IP/BLE still works
+            }
         }
 
         IsRunning = true;

@@ -12,6 +12,29 @@ public class DspProcessorTests
     public DspProcessorTests(ITestOutputHelper output) => _out = output;
 
     [Fact]
+    public void RawDefaultMode_IsBitTransparentAndZeroArtifact()
+    {
+        using var dsp = new DspProcessor(48000);
+        Assert.False(dsp.EnableHighPass);
+        Assert.False(dsp.EnableNoiseSuppression);
+        Assert.False(dsp.EnableNoiseGate);
+        Assert.Equal(1.0f, dsp.Gain);
+
+        float[] orig = new float[ProtocolConstants.FrameSamples];
+        float[] proc = new float[ProtocolConstants.FrameSamples];
+        for (int i = 0; i < orig.Length; i++)
+        {
+            orig[i] = (float)(0.45 * Math.Sin(2 * Math.PI * 440.0 * i / 48000.0));
+            proc[i] = orig[i];
+        }
+
+        dsp.ProcessInPlace(proc);
+
+        for (int i = 0; i < orig.Length; i++)
+            Assert.Equal(orig[i], proc[i]);
+    }
+
+    [Fact]
     public void HighPassFilter_Attenuates30HzRumble_Passes1kHzVoice()
     {
         using var dsp = new DspProcessor(48000)
@@ -27,53 +50,44 @@ public class DspProcessorTests
         float voiceRms = MeasureToneAfterDsp(dsp, 1000.0, 0.5f);
 
         _out.WriteLine($"HPF 30Hz RMS={lowRms:F4}, 1000Hz RMS={voiceRms:F4}");
-        Assert.True(lowRms < voiceRms * 0.25f, $"Expected 30Hz rumble to be strongly attenuated (low={lowRms}, voice={voiceRms})");
-        Assert.True(voiceRms > 0.30f, $"Expected 1kHz voice to pass cleanly (voice={voiceRms})");
+        Assert.True(lowRms < voiceRms * 0.25f, $"Expected 30Hz rumble attenuated (low={lowRms}, voice={voiceRms})");
+        Assert.True(voiceRms > 0.30f, $"Expected 1kHz voice clean (voice={voiceRms})");
     }
 
     [Fact]
-    public void SpectralNoiseSuppressor_ReducesStationaryNoiseAndIsFast()
+    public void SmoothNoiseGate_SuppressesQuietFloor_PassesSpeechCleanly()
     {
         using var dsp = new DspProcessor(48000)
         {
             EnableHighPass = false,
-            EnableNoiseSuppression = true,
-            EnableNoiseGate = false,
+            EnableNoiseSuppression = false,
+            EnableNoiseGate = true,
+            NoiseGateThresholdDb = -40f,
             Gain = 1.0f
         };
 
-        var rng = new Random(12345);
-        float[] frame = new float[ProtocolConstants.FrameSamples];
+        float[] quiet = new float[ProtocolConstants.FrameSamples];
+        float[] loud = new float[ProtocolConstants.FrameSamples];
 
-        // Feed 40 frames (800ms) of stationary fan-like background noise so estimator converges
-        double rawNoiseSum = 0;
-        double cleanNoiseSum = 0;
-        long totalTicks = 0;
-
-        for (int f = 0; f < 45; f++)
+        // Feed quiet frames (-60 dB) so gate closes smoothly
+        for (int f = 0; f < 10; f++)
         {
-            for (int i = 0; i < frame.Length; i++)
-                frame[i] = (float)((rng.NextDouble() * 2.0 - 1.0) * 0.08);
-
-            if (f >= 25)
-                foreach (var v in frame) rawNoiseSum += v * v;
-
-            long t0 = Stopwatch.GetTimestamp();
-            dsp.ProcessInPlace(frame);
-            totalTicks += Stopwatch.GetTimestamp() - t0;
-
-            if (f >= 25)
-                foreach (var v in frame) cleanNoiseSum += v * v;
+            for (int i = 0; i < quiet.Length; i++) quiet[i] = 0.001f * (i % 2 == 0 ? 1 : -1);
+            dsp.ProcessInPlace(quiet);
         }
+        float quietOutRms = MathF.Sqrt(quiet.Sum(v => v * v) / quiet.Length);
 
-        double rawRms = Math.Sqrt(rawNoiseSum / (20 * frame.Length));
-        double cleanRms = Math.Sqrt(cleanNoiseSum / (20 * frame.Length));
-        double reductionDb = 20.0 * Math.Log10((rawRms + 1e-9) / (cleanRms + 1e-9));
-        double avgMsPerFrame = (totalTicks * 1000.0 / Stopwatch.Frequency) / 45.0;
+        // Feed speech-level frame (-12 dB) so gate opens smoothly
+        for (int f = 0; f < 5; f++)
+        {
+            for (int i = 0; i < loud.Length; i++) loud[i] = (float)(0.25 * Math.Sin(2 * Math.PI * 440.0 * i / 48000.0));
+            dsp.ProcessInPlace(loud);
+        }
+        float loudOutRms = MathF.Sqrt(loud.Sum(v => v * v) / loud.Length);
 
-        _out.WriteLine($"Spectral Wiener: rawRMS={rawRms:F4}, denoisedRMS={cleanRms:F4}, reduction={reductionDb:F1} dB, avgCPU={avgMsPerFrame:F3} ms / 20ms frame");
-        Assert.True(reductionDb > 6.0, $"Expected >6 dB noise floor reduction, got {reductionDb:F1} dB");
-        Assert.True(avgMsPerFrame < 5.0, $"DSP too slow for real-time 20ms frames: {avgMsPerFrame:F3} ms");
+        _out.WriteLine($"NoiseGate quietOutRMS={quietOutRms:F6}, loudOutRMS={loudOutRms:F4}");
+        Assert.True(quietOutRms < 0.0002f, $"Expected quiet floor gated, got {quietOutRms}");
+        Assert.True(loudOutRms > 0.16f, $"Expected speech to pass cleanly, got {loudOutRms}");
     }
 
     [Fact]

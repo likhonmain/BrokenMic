@@ -1,6 +1,9 @@
 package com.likhon.brokenmic.ui
 
 import android.Manifest
+import android.annotation.SuppressLint
+import android.bluetooth.BluetoothClass
+import android.bluetooth.BluetoothManager
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -98,6 +101,24 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    @SuppressLint("MissingPermission")
+    private fun getBluetoothPairingStatus(targetMac: String): Pair<Boolean, String> {
+        return try {
+            val bm = getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
+            val adapter = bm?.adapter ?: return false to "Bluetooth adapter unavailable"
+            if (!adapter.isEnabled) return false to "Bluetooth is OFF — turn on BT for offline fallback"
+            val bonded = adapter.bondedDevices ?: emptySet()
+            val cleanedMac = targetMac.trim().uppercase()
+            val exact = bonded.firstOrNull { cleanedMac.isNotBlank() && it.address.equals(cleanedMac, ignoreCase = true) }
+            if (exact != null) return true to "Bluetooth: Paired with ${exact.name ?: exact.address} (ready)"
+            val pc = bonded.firstOrNull { it.bluetoothClass?.majorDeviceClass == BluetoothClass.Device.Major.COMPUTER }
+            if (pc != null) return true to "Bluetooth: Paired with PC '${pc.name ?: pc.address}' (ready)"
+            false to "Bluetooth: Not paired with this PC — pair once in Windows BT Settings for offline fallback"
+        } catch (_: Throwable) {
+            false to "Bluetooth: Grant Nearby Devices permission to check pairing"
+        }
+    }
+
     @Composable
     private fun BrokenMicScreen() {
         val state by BrokenMicService.state.collectAsState()
@@ -117,16 +138,18 @@ class MainActivity : ComponentActivity() {
         var rootAvailable by remember { mutableStateOf<Boolean?>(null) }
         var dozeExempt by remember { mutableStateOf(false) }
         var rootMsg by remember { mutableStateOf("") }
+        var btStatus by remember { mutableStateOf(getBluetoothPairingStatus(prefs.pcBtMac)) }
 
         LaunchedEffect(state.masterOn) {
             masterChecked = state.masterOn || prefs.masterEnabled
         }
-        LaunchedEffect(state.connected) {
+        LaunchedEffect(state.connected, btMac) {
             if (state.connected) {
                 lanIp = prefs.pcLanIp
                 tsIp = prefs.pcTailscaleIp
                 btMac = prefs.pcBtMac
             }
+            btStatus = getBluetoothPairingStatus(btMac)
         }
         LaunchedEffect(Unit) {
             withContext(Dispatchers.IO) {
@@ -252,7 +275,7 @@ class MainActivity : ComponentActivity() {
                                 ),
                                 modifier = Modifier.weight(1f)
                             ) {
-                                Text(if (remoteChecked) "Remote TS: ON" else "Room Only", color = Color.White)
+                                Text(if (remoteChecked) "Tailscale: ON" else "Tailscale: OFF", color = Color.White)
                             }
                         }
                     }
@@ -282,6 +305,12 @@ class MainActivity : ComponentActivity() {
                         label = { Text("PC Bluetooth MAC (Offline RFCOMM Fallback)") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        btStatus.second,
+                        fontSize = 11.sp,
+                        color = if (btStatus.first) Color(0xFF4ADE80) else Color(0xFFFBBF24)
                     )
                     Spacer(Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

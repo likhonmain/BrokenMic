@@ -51,6 +51,24 @@ class MicYieldCoordinator(
     private var telephonyCb: Any? = null
     private var pendingResumeRunnable: Runnable? = null
 
+    private val staleYieldWatchdog = object : Runnable {
+        override fun run() {
+            if (!running.get()) return
+            if (activeCompetingApps.isNotEmpty() && !inCallOrComm) {
+                val cutoff = System.currentTimeMillis() - 120_000L
+                val anyActiveRec = try {
+                    audioManager.activeRecordingConfigurations.isNotEmpty()
+                } catch (_: Throwable) { true }
+                if (!anyActiveRec && audioManager.mode == AudioManager.MODE_NORMAL) {
+                    if (activeCompetingApps.entries.removeIf { it.value < cutoff }) {
+                        reevaluateYieldState()
+                    }
+                }
+            }
+            mainHandler.postDelayed(this, 5000L)
+        }
+    }
+
     private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
             val silenced = configs.any { it.isClientSilenced }
@@ -58,6 +76,18 @@ class MicYieldCoordinator(
                 silencedByFramework = silenced
                 if (silenced) {
                     onImmediateRelease()
+                    // Safety auto-clear if Android never fires an empty-list callback after we release
+                    mainHandler.postDelayed({
+                        if (silencedByFramework && activeCompetingApps.isEmpty() && !inCallOrComm) {
+                            val stillSilenced = try {
+                                audioManager.activeRecordingConfigurations.any { it.isClientSilenced }
+                            } catch (_: Throwable) { false }
+                            if (!stillSilenced) {
+                                silencedByFramework = false
+                                reevaluateYieldState()
+                            }
+                        }
+                    }, 1500L)
                 }
                 reevaluateYieldState()
             }
@@ -111,10 +141,13 @@ class MicYieldCoordinator(
             isDaemon = true
             start()
         }
+        mainHandler.postDelayed(staleYieldWatchdog, 5000L)
     }
 
     fun stop() {
         if (!running.compareAndSet(true, false)) return
+        mainHandler.removeCallbacks(staleYieldWatchdog)
+        cancelPendingResume()
         try { audioManager.unregisterAudioRecordingCallback(recordingCallback) } catch (_: Throwable) {}
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try { modeListener?.let { audioManager.removeOnModeChangedListener(it) } } catch (_: Throwable) {}

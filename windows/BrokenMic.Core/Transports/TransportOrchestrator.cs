@@ -35,6 +35,8 @@ public sealed class TransportOrchestrator : IDisposable
         public DateTime LastAudioPacketUtc { get; set; } = DateTime.MinValue;
         public bool LastSentCaptureState { get; set; }
         public string LastSentRole { get; set; } = "";
+        public string ReportedState { get; set; } = "IDLE";
+        public DateTime LastCaptureCmdSentUtc { get; set; } = DateTime.MinValue;
     }
 
     private readonly object _stateLock = new();
@@ -99,7 +101,7 @@ public sealed class TransportOrchestrator : IDisposable
         var ct = _cts.Token;
 
         _tcp.EnableAutoAdbReverse = Config.EnableUsbAdbBridge;
-        _udp.Start(Config.UdpPort, ProtocolConstants.DefaultDiscoveryPort);
+        _udp.Start(Config.UdpPort, Config.EnableLanDiscovery ? ProtocolConstants.DefaultDiscoveryPort : 0);
         _tcp.Start(Config.TcpPort);
 
         if (Config.EnableBluetoothRfcomm)
@@ -107,9 +109,11 @@ public sealed class TransportOrchestrator : IDisposable
 
         if (!headless)
         {
-            AudioOutput.Start(Config.PreferredRenderDeviceId);
+            // Always auto-resolve the virtual mic loopback pair so stale v1.0.x saved IDs
+            // (e.g. CABLE In 16ch or AudioRelay Virtual Speakers) can never break input routing.
+            AudioOutput.Start(null);
             MicMonitor.GracePeriodMs = Config.OnDemandGraceMs;
-            MicMonitor.Start(Config.PreferredCaptureDeviceId);
+            MicMonitor.Start(null);
         }
 
         UpdateBleBeacon();
@@ -197,6 +201,17 @@ public sealed class TransportOrchestrator : IDisposable
         Config.Save();
         AudioOutput.Start(renderId);
         MicMonitor.Start(captureId);
+        EmitTelemetry();
+    }
+
+    /// <summary>Re-binds internal VB-CABLE feeder and virtual mic monitor automatically (zero output UI).</summary>
+    public void ReinitializeVirtualMic()
+    {
+        Config.PreferredRenderDeviceId = "";
+        Config.PreferredCaptureDeviceId = "";
+        Config.Save();
+        AudioOutput.Start(null);
+        MicMonitor.Start(null);
         EmitTelemetry();
     }
 
@@ -351,6 +366,7 @@ public sealed class TransportOrchestrator : IDisposable
                 peer.LastSeenUtc = DateTime.UtcNow;
                 peer.BatteryPct = st.BatteryPct;
                 peer.EncodeUs = st.EncodeUs;
+                peer.ReportedState = st.State.ToUpperInvariant();
                 bool wasYielded = peer.IsYielded;
                 peer.IsYielded = st.State.Equals("YIELDED", StringComparison.OrdinalIgnoreCase);
                 peer.YieldedBy = peer.IsYielded ? st.YieldedBy : "";
@@ -363,6 +379,12 @@ public sealed class TransportOrchestrator : IDisposable
                 {
                     _lastError = st.Detail;
                     AlertRaised?.Invoke("BrokenMic Phone Error", st.Detail);
+                }
+                // Self-heal immediately if phone reports IDLE while PC actively wants audio
+                if (peer.DeviceId == _activeDeviceId && ShouldCaptureBeActive() &&
+                    !peer.IsYielded && !peer.IsPhoneMuted && peer.ReportedState == "IDLE")
+                {
+                    SyncCaptureCommandsToPeers(force: true);
                 }
                 EmitTelemetry();
                 break;
@@ -419,17 +441,21 @@ public sealed class TransportOrchestrator : IDisposable
 
         lock (_stateLock)
         {
+            // Check staleness BEFORE updating LastSeenUtc!
+            bool wasStale = (DateTime.UtcNow - peer.LastSeenUtc).TotalSeconds > 2.5;
+            bool endpointChanged = (udpEp != null && !udpEp.Equals(peer.UdpEndPoint))
+                                || (streamSession != null && streamSession != peer.StreamSession);
+
             peer.DeviceName = string.IsNullOrWhiteSpace(hello.DeviceName) ? "Android Phone" : hello.DeviceName;
             peer.Codec = hello.Codec.Equals("PCM16", StringComparison.OrdinalIgnoreCase) ? CodecKind.Pcm16 : CodecKind.Opus;
             peer.LastSeenUtc = DateTime.UtcNow;
 
-            // Accept same-or-higher priority transport OR replacement of stale transport
+            // Accept higher/equal priority transport, stale transport replacement, OR explicit client transport switch
+            // (e.g. phone switched from Wi-Fi LAN -> Mobile Data Tailscale or Bluetooth RFCOMM).
             int oldPrio = ProtocolConstants.TransportPriority(peer.Transport);
             int newPrio = ProtocolConstants.TransportPriority(effectiveTransport);
-            if (peer.Transport == TransportKind.None || newPrio >= oldPrio ||
-                (DateTime.UtcNow - peer.LastSeenUtc).TotalSeconds > 3)
+            if (peer.Transport == TransportKind.None || newPrio >= oldPrio || wasStale || endpointChanged)
             {
-                // Close old stream session if migrating to a new stream or UDP
                 if (peer.StreamSession != null && peer.StreamSession != streamSession)
                 {
                     try { peer.StreamSession.Dispose(); } catch { }
@@ -437,6 +463,7 @@ public sealed class TransportOrchestrator : IDisposable
                 peer.Transport = effectiveTransport;
                 peer.UdpEndPoint = udpEp;
                 peer.StreamSession = streamSession;
+                peer.RttMs = 0; // reset RTT for the newly selected transport
                 upgraded = true;
             }
 
@@ -624,19 +651,24 @@ public sealed class TransportOrchestrator : IDisposable
 
                 DateTime now = DateTime.UtcNow;
 
-                // Every ~1s: ping all connected peers for real RTT + expire dead peers (> 6s silence)
+                // Every ~1s: ping all connected peers (embedding desired capture/role flags for self-healing!) + expire dead peers (> 8s silence)
                 if (tick % 7 == 0)
                 {
                     long nowUs = Stopwatch.GetTimestamp() * 1_000_000L / Stopwatch.Frequency;
-                    var ping = BmicPacket.CreatePing(nowUs, NextSeq());
+                    bool wantCap = ShouldCaptureBeActive();
                     foreach (var peer in _peers.Values.ToList())
                     {
-                        if ((now - peer.LastSeenUtc).TotalSeconds > 6.5)
+                        if ((now - peer.LastSeenUtc).TotalSeconds > 8.5)
                         {
                             RemovePeer(peer.DeviceId);
                         }
                         else
                         {
+                            bool isActive = peer.DeviceId == _activeDeviceId;
+                            var pingFlags = PacketFlags.None;
+                            if (isActive) pingFlags |= PacketFlags.RoleActive;
+                            if (isActive && wantCap) pingFlags |= PacketFlags.PcWantCapture;
+                            var ping = BmicPacket.CreatePing(nowUs, NextSeq(), pingFlags);
                             _ = SendToPeerAsync(peer, ping);
                         }
                     }
@@ -649,22 +681,30 @@ public sealed class TransportOrchestrator : IDisposable
                     if (_masterEnabled) UpdateBleBeacon();
                 }
 
-                // Audio stall check: Windows app wants mic, phone is active & not yielded/muted, yet > 2s without audio
+                // Continuous self-healing retry & stall alert:
+                // If PC wants audio, phone is active & not yielded/muted, yet no audio arrived for > 1.5s,
+                // keep re-sending CMD_CAPTURE(true) every 1.5s so UDP loss or transient standby ALWAYS recovers!
                 if (_masterEnabled && ShouldCaptureBeActive())
                 {
                     if (_activeDeviceId != null && _peers.TryGetValue(_activeDeviceId, out var activePeer))
                     {
                         bool expectingAudio = !activePeer.IsYielded && !activePeer.IsPhoneMuted && !_pcMuted;
-                        double sinceReq = (now - _captureRequestedSinceUtc).TotalSeconds;
+                        double sinceReq = _captureRequestedSinceUtc == DateTime.MinValue ? 999 : (now - _captureRequestedSinceUtc).TotalSeconds;
                         double sinceAudio = activePeer.LastAudioPacketUtc == DateTime.MinValue
                             ? sinceReq
                             : (now - activePeer.LastAudioPacketUtc).TotalSeconds;
+                        double sinceLastCmd = (now - activePeer.LastCaptureCmdSentUtc).TotalSeconds;
 
-                        if (expectingAudio && sinceReq > 2.2 && sinceAudio > 2.0 && !_stallReported)
+                        if (expectingAudio && sinceAudio > 1.5 && sinceLastCmd > 1.5)
+                        {
+                            activePeer.LastCaptureCmdSentUtc = now;
+                            SyncCaptureCommandsToPeers(force: true);
+                        }
+
+                        if (expectingAudio && sinceReq > 2.5 && sinceAudio > 2.5 && !_stallReported)
                         {
                             _stallReported = true;
                             _lastError = $"No audio arriving from {activePeer.DeviceName} — retrying...";
-                            SyncCaptureCommandsToPeers(force: true);
                             AlertRaised?.Invoke("BrokenMic Audio Stalled", _lastError);
                         }
                     }

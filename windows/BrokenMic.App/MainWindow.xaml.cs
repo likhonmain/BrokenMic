@@ -1,6 +1,5 @@
 using System.ComponentModel;
 using System.Diagnostics;
-using System.Drawing;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -10,7 +9,6 @@ using System.Windows.Media.Imaging;
 using BrokenMic.Core.Audio;
 using BrokenMic.Core.Protocol;
 using BrokenMic.Core.Transports;
-using NAudio.CoreAudioApi;
 using QRCoder;
 using WpfBrush = System.Windows.Media.Brush;
 using WpfColor = System.Windows.Media.Color;
@@ -67,13 +65,12 @@ public partial class MainWindow : Window
         ModeAlwaysRadio.IsChecked = cfg.CaptureMode == CaptureMode.AlwaysActive;
         GainSlider.Value = cfg.InputGain;
         GainValueText.Text = $"{cfg.InputGain:F1}x";
-        NoiseSuppressCheck.IsChecked = cfg.EnableNoiseSuppression;
         HighPassCheck.IsChecked = cfg.EnableHighPassFilter;
         NoiseGateCheck.IsChecked = cfg.EnableNoiseGate;
         HudEnabledCheck.IsChecked = cfg.EnableFloatingHud;
         StartWithWinCheck.IsChecked = cfg.StartWithWindows;
 
-        PopulateAudioDevices();
+        RefreshVirtualMicStatus();
         RefreshNetworkAndQr();
         _loadingUi = false;
 
@@ -103,7 +100,6 @@ public partial class MainWindow : Window
 
     public void UpdateFromSnapshot(LiveTelemetrySnapshot snap)
     {
-        // Master power button state
         if (snap.MasterEnabled)
         {
             MasterPowerBtn.Content = "●  POWER ON";
@@ -134,12 +130,12 @@ public partial class MainWindow : Window
         MainStatusText.Text = snap.StatusText;
         MainSubStatusText.Text = snap.IndicatorState switch
         {
-            MicIndicatorState.MasterOff => "All mic streaming & BLE beacons paused. Click POWER ON to resume.",
-            MicIndicatorState.Live => $"Receiving live 48 kHz {snap.ActiveCodec} audio • Active Windows consumer: {(string.IsNullOrWhiteSpace(snap.ActiveWindowsApp) ? "Always Active" : snap.ActiveWindowsApp)}",
-            MicIndicatorState.Standby => "Standby mode: Phone mic is completely closed & free for Messenger/calls.",
+            MicIndicatorState.MasterOff => "BrokenMic is OFF. Click POWER ON to resume.",
+            MicIndicatorState.Live => $"Receiving 48 kHz {snap.ActiveCodec} mic audio • Active app: {(string.IsNullOrWhiteSpace(snap.ActiveWindowsApp) ? "Always Active" : snap.ActiveWindowsApp)}",
+            MicIndicatorState.Standby => "Standby: Phone mic is completely closed & free for Messenger/calls.",
             MicIndicatorState.PausedYielded => "Phone automatically yielded mic to another Android app — will resume automatically.",
             MicIndicatorState.Error => string.IsNullOrWhiteSpace(snap.ErrorText) ? "Check phone connection or toggle BrokenMic ON on your phone." : snap.ErrorText,
-            _ => "PC BLE Beacon & LAN/Tailscale/BT receivers active — turn ON BrokenMic on your phone."
+            _ => "Listening over USB / LAN Wi-Fi / Tailscale / Bluetooth — turn ON BrokenMic on your phone."
         };
 
         DbReadoutText.Text = $"{snap.DbFs:F1} dBFS";
@@ -238,27 +234,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private void PopulateAudioDevices()
+    private void RefreshVirtualMicStatus()
     {
-        var renders = VirtualCableHelper.ListEndpoints(DataFlow.Render);
-        var captures = VirtualCableHelper.ListEndpoints(DataFlow.Capture);
-
-        RenderDeviceCombo.ItemsSource = renders;
-        CaptureDeviceCombo.ItemsSource = captures;
-
-        var selectedRender = renders.FirstOrDefault(r => r.Id == _orchestrator.AudioOutput.DeviceId)
-                          ?? renders.FirstOrDefault(r => r.FriendlyName.Contains("CABLE Input", StringComparison.OrdinalIgnoreCase))
-                          ?? renders.FirstOrDefault();
-        var selectedCapture = captures.FirstOrDefault(c => c.Id == _orchestrator.MicMonitor.MonitoredDeviceId)
-                           ?? captures.FirstOrDefault(c => c.FriendlyName.Contains("CABLE Output", StringComparison.OrdinalIgnoreCase))
-                           ?? captures.FirstOrDefault();
-
-        RenderDeviceCombo.SelectedItem = selectedRender;
-        CaptureDeviceCombo.SelectedItem = selectedCapture;
-
-        VbCableBanner.Visibility = VirtualCableHelper.IsVbCableInstalled()
-            ? Visibility.Collapsed
-            : Visibility.Visible;
+        var health = VirtualCableHelper.GetVirtualMicHealth();
+        VbCableBanner.Visibility = health.DriverInstalled ? Visibility.Collapsed : Visibility.Visible;
+        SpeakerWarnBanner.Visibility = health.WindowsDefaultOutputHijacked ? Visibility.Visible : Visibility.Collapsed;
+        VirtualMicStatusText.Text = health.Summary;
+        VirtualMicStatusText.Foreground = health.DriverInstalled ? GreenBrush : AmberBrush;
+        RenameMicBtn.Visibility = (health.DriverInstalled && !health.RenamedToBrokenMic)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void RefreshNetworkAndQr()
@@ -289,16 +274,15 @@ public partial class MainWindow : Window
     private void UpdateNetInfoLabel(LiveTelemetrySnapshot snap)
     {
         string lan = string.IsNullOrWhiteSpace(_orchestrator.CurrentLanIp) ? "(not found)" : _orchestrator.CurrentLanIp;
-        string ts = string.IsNullOrWhiteSpace(_orchestrator.CurrentTailscaleIp) ? "(not connected)" : _orchestrator.CurrentTailscaleIp;
+        string ts = string.IsNullOrWhiteSpace(_orchestrator.CurrentTailscaleIp) ? "(sign in to Tailscale)" : _orchestrator.CurrentTailscaleIp;
         string btMac = string.IsNullOrWhiteSpace(_orchestrator.CurrentBtMac) ? "(unknown)" : _orchestrator.CurrentBtMac;
         NetInfoText.Text =
             $"PC Name:   {Environment.MachineName}\n" +
             $"LAN Wi-Fi: {lan}:{_orchestrator.Config.UdpPort}\n" +
             $"Tailscale: {ts}\n" +
             $"USB ADB:   tcp:{_orchestrator.Config.TcpPort} (auto)\n" +
-            $"BT RFCOMM: {(_orchestrator.BtServerRunning ? "Listening" : _orchestrator.BtStatus)}\n" +
-            $"BT MAC:    {btMac}\n" +
-            $"BLE Wake:  {(_orchestrator.BleAdvertising ? "Advertising" : _orchestrator.BleStatus)}";
+            $"BT RFCOMM: {(_orchestrator.BtServerRunning ? "Listening (pair phone once)" : _orchestrator.BtStatus)}\n" +
+            $"BT MAC:    {btMac}";
     }
 
     private void MasterPowerBtn_Click(object sender, RoutedEventArgs e)
@@ -315,19 +299,12 @@ public partial class MainWindow : Window
             : CaptureMode.AutoOnDemand);
     }
 
-    private void AudioDevice_Changed(object sender, SelectionChangedEventArgs e)
-    {
-        if (_loadingUi) return;
-        if (RenderDeviceCombo.SelectedItem is AudioEndpointItem r && CaptureDeviceCombo.SelectedItem is AudioEndpointItem c)
-            _orchestrator.SwitchAudioDevices(r.Id, c.Id);
-    }
-
     private void DspSetting_Changed(object sender, RoutedEventArgs e)
     {
         if (_loadingUi) return;
         _orchestrator.Config.InputGain = (float)GainSlider.Value;
         GainValueText.Text = $"{_orchestrator.Config.InputGain:F1}x";
-        _orchestrator.Config.EnableNoiseSuppression = NoiseSuppressCheck.IsChecked == true;
+        _orchestrator.Config.EnableNoiseSuppression = false;
         _orchestrator.Config.EnableHighPassFilter = HighPassCheck.IsChecked == true;
         _orchestrator.Config.EnableNoiseGate = NoiseGateCheck.IsChecked == true;
         _orchestrator.Config.Save();
@@ -343,25 +320,18 @@ public partial class MainWindow : Window
         NativeMethods.SetStartWithWindows(_orchestrator.Config.StartWithWindows);
     }
 
-    private void RefreshDevicesBtn_Click(object sender, RoutedEventArgs e)
+    private async void RenameMicBtn_Click(object sender, RoutedEventArgs e)
     {
-        _loadingUi = true;
-        PopulateAudioDevices();
-        _loadingUi = false;
-        LoopbackStatusText.Text = "Audio endpoints refreshed.";
-    }
-
-    private async void VerifyLoopbackBtn_Click(object sender, RoutedEventArgs e)
-    {
-        if (RenderDeviceCombo.SelectedItem is not AudioEndpointItem r || CaptureDeviceCombo.SelectedItem is not AudioEndpointItem c)
-            return;
-
-        VerifyLoopbackBtn.IsEnabled = false;
-        LoopbackStatusText.Text = "Running 440 Hz loopback verification...";
-        var res = await Task.Run(() => VirtualCableHelper.TestLoopbackPair(r.Id, c.Id));
-        LoopbackStatusText.Text = res.Message;
-        LoopbackStatusText.Foreground = res.Passed ? GreenBrush : RedBrush;
-        VerifyLoopbackBtn.IsEnabled = true;
+        RenameMicBtn.IsEnabled = false;
+        var (ok, msg) = await Task.Run(() => VirtualCableHelper.RenameVirtualMicToBrokenMic());
+        if (ok)
+        {
+            await Task.Delay(500);
+            _orchestrator.ReinitializeVirtualMic();
+        }
+        RefreshVirtualMicStatus();
+        _toast("BrokenMic", msg, !ok);
+        RenameMicBtn.IsEnabled = true;
     }
 
     private async void InstallVbCableBtn_Click(object sender, RoutedEventArgs e)
@@ -370,21 +340,67 @@ public partial class MainWindow : Window
         VbCableBannerDetail.Text = "Downloading official VB-CABLE driver package...";
         var (ok, msg) = await VirtualCableHelper.DownloadAndLaunchVbCableInstallerAsync();
         VbCableBannerDetail.Text = msg;
-        _toast("VB-CABLE Installer", msg, !ok);
+        _toast("Virtual Mic Driver", msg, !ok);
         InstallVbCableBtn.IsEnabled = true;
     }
 
-    private void RefreshNetBtn_Click(object sender, RoutedEventArgs e) => RefreshNetworkAndQr();
+    private void RefreshNetBtn_Click(object sender, RoutedEventArgs e)
+    {
+        RefreshVirtualMicStatus();
+        RefreshNetworkAndQr();
+    }
 
     private void CopyPairingBtn_Click(object sender, RoutedEventArgs e)
     {
-        System.Windows.Clipboard.SetText(_orchestrator.BuildPairingPayloadJson());
-        _toast("BrokenMic", "Pairing JSON copied to clipboard.", false);
+        string json = _orchestrator.BuildPairingPayloadJson();
+        bool copied = TryCopyToClipboardSafe(json);
+        if (copied)
+        {
+            CopyPairingBtn.Content = "Copied!";
+            _toast("BrokenMic", "Pairing info copied to clipboard.", false);
+            _ = Task.Delay(1800).ContinueWith(_ => Dispatcher.BeginInvoke(() => CopyPairingBtn.Content = "Copy Pairing Info"));
+        }
+        else
+        {
+            _toast("BrokenMic", "Clipboard busy by another app — please click again.", true);
+        }
+    }
+
+    /// <summary>Safe WPF clipboard copy with retry loop so CLIPBRD_E_CANT_OPEN (0x800401D0) never crashes the app.</summary>
+    private static bool TryCopyToClipboardSafe(string text)
+    {
+        for (int attempt = 0; attempt < 6; attempt++)
+        {
+            try
+            {
+                System.Windows.Clipboard.SetDataObject(text, false);
+                return true;
+            }
+            catch
+            {
+                try
+                {
+                    System.Windows.Forms.Clipboard.SetText(text);
+                    return true;
+                }
+                catch
+                {
+                    Thread.Sleep(25);
+                }
+            }
+        }
+        return false;
     }
 
     private void OpenBtSettingsBtn_Click(object sender, RoutedEventArgs e)
     {
         try { Process.Start(new ProcessStartInfo("ms-settings:bluetooth") { UseShellExecute = true }); }
+        catch { }
+    }
+
+    private void OpenSoundSettingsBtn_Click(object sender, RoutedEventArgs e)
+    {
+        try { Process.Start(new ProcessStartInfo("ms-settings:sound") { UseShellExecute = true }); }
         catch { }
     }
 }

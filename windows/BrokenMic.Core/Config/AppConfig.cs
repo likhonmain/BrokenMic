@@ -13,8 +13,8 @@ public sealed class AppConfig
     public string PrimaryPhoneDeviceId { get; set; } = "";
     public string PrimaryPhoneName { get; set; } = "";
     public float InputGain { get; set; } = 1.0f;
-    public bool EnableNoiseSuppression { get; set; } = true;
-    public bool EnableHighPassFilter { get; set; } = true;
+    public bool EnableNoiseSuppression { get; set; } = false;
+    public bool EnableHighPassFilter { get; set; } = false;
     public bool EnableNoiseGate { get; set; } = false;
     public float NoiseGateThresholdDb { get; set; } = -48f;
     public int OnDemandGraceMs { get; set; } = 1500;
@@ -23,6 +23,7 @@ public sealed class AppConfig
     public bool EnableBleBeacon { get; set; } = true;
     public bool EnableBluetoothRfcomm { get; set; } = true;
     public bool EnableUsbAdbBridge { get; set; } = true;
+    public bool EnableLanDiscovery { get; set; } = true;
     public bool EnableFloatingHud { get; set; } = true;
     public bool StartWithWindows { get; set; } = false;
     public bool StartMinimizedToTray { get; set; } = false;

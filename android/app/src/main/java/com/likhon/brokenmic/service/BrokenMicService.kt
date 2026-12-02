@@ -75,6 +75,7 @@ class BrokenMicService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
 
+    private val captureLock = Any()
     @Volatile private var pcWantsCapture = false
     @Volatile private var assignedRole = "STANDBY"
     @Volatile private var pcCaptureReason = ""
@@ -141,6 +142,19 @@ class BrokenMicService : Service() {
             context = this,
             prefs = prefs,
             onPacketFromPc = { pkt -> handlePcPacket(pkt) },
+            onHeartbeatFlags = { roleActive, wantCapture ->
+                // Self-healing sync on every 1s PC PING so dropped UDP CMD_CAPTURE never leaves phone stuck in Standby!
+                val newRole = if (roleActive) "ACTIVE" else "STANDBY"
+                val stateChanged = (assignedRole != newRole) || (pcWantsCapture != wantCapture)
+                assignedRole = newRole
+                pcWantsCapture = wantCapture
+                val shouldBeStreaming = prefs.masterEnabled && roleActive && wantCapture && !yieldCoordinator.isYielded()
+                if (stateChanged || (shouldBeStreaming && !captureEngine.isCapturing)) {
+                    updateState { copy(role = assignedRole, pcRequestedCapture = pcWantsCapture) }
+                    applyEffectiveCaptureState()
+                    pushPhoneStatus(captureEngine.lastEncodeUs)
+                }
+            },
             onConnectionChanged = { connected, transport, pcName, rtt ->
                 if (!connected) {
                     pcWantsCapture = false
@@ -270,7 +284,7 @@ class BrokenMicService : Service() {
         }
     }
 
-    private fun applyEffectiveCaptureState() {
+    private fun applyEffectiveCaptureState() = synchronized(captureLock) {
         val shouldStream = prefs.masterEnabled
                 && transportManager.isConnected
                 && assignedRole.equals("ACTIVE", ignoreCase = true)

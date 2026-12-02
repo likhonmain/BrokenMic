@@ -117,11 +117,11 @@ public class HardwareIntegrationTests
             return;
         }
 
-        // Pick virtual render if present so we don't blast laptop speakers during automated test
-        var target = renders.FirstOrDefault(r => r.IsVirtualCable) ?? renders[0];
+        // Auto-select virtual mic feeder (must pick 2-ch CABLE Input, never CABLE In 16ch!)
         using var output = new WasapiAudioOutput();
-        bool ok = output.Start(target.Id);
+        bool ok = output.Start(null);
         Assert.True(ok, $"WasapiAudioOutput.Start failed: {output.LastError}");
+        Assert.DoesNotContain("16ch", output.DeviceName, StringComparison.OrdinalIgnoreCase);
 
         float[] frame = new float[ProtocolConstants.FrameSamples];
         for (int f = 0; f < 10; f++)
@@ -133,5 +133,22 @@ public class HardwareIntegrationTests
         _out.WriteLine($"WASAPI Output verified cleanly on '{output.DeviceName}'");
         output.Stop();
         Assert.False(output.IsRunning);
+    }
+
+    [Fact]
+    public void VirtualMicHealth_AndLoopbackPair_PassOnVbCableWhenInstalled()
+    {
+        var health = VirtualCableHelper.GetVirtualMicHealth();
+        if (!health.DriverInstalled)
+        {
+            _out.WriteLine("Skipping VB-CABLE loopback test: driver not installed on this machine/runner.");
+            return;
+        }
+
+        var loop = VirtualCableHelper.TestLoopbackPair(health.RenderDeviceId, health.CaptureDeviceId);
+        _out.WriteLine($"VirtualMic Health: cap='{health.CaptureFriendlyName}', renamed={health.RenamedToBrokenMic}, defaultIn={health.IsDefaultInput}, hijackedOut={health.WindowsDefaultOutputHijacked}");
+        _out.WriteLine($"Real VB-CABLE Loopback: passed={loop.Passed}, peak={loop.PeakLevel:F3}, latency={loop.MeasuredLatencyMs:F1} ms");
+        Assert.True(loop.Passed, loop.Message);
+        Assert.True(loop.PeakLevel > 0.1f);
     }
 }

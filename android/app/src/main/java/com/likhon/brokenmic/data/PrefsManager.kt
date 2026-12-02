@@ -28,7 +28,7 @@ class PrefsManager(context: Context) {
         set(v) = prefs.edit().putBoolean("master_enabled", v).apply()
 
     var remoteTailscaleMode: Boolean
-        get() = prefs.getBoolean("remote_tailscale_mode", false)
+        get() = prefs.getBoolean("remote_tailscale_mode", true)
         set(v) = prefs.edit().putBoolean("remote_tailscale_mode", v).apply()
 
     var pcLanIp: String

@@ -132,13 +132,14 @@ public sealed class BmicPacket
         }
     }
 
-    public static BmicPacket CreatePing(long highResTimestampUs, ushort seq = 0)
+    public static BmicPacket CreatePing(long highResTimestampUs, ushort seq = 0, PacketFlags flags = PacketFlags.None)
     {
         var payload = new byte[8];
         BinaryPrimitives.WriteInt64LittleEndian(payload, highResTimestampUs);
         return new BmicPacket
         {
             Type = PacketType.Ping,
+            Flags = flags,
             Seq = seq,
             TimestampMs = (uint)(Environment.TickCount64 & 0xFFFFFFFF),
             Payload = payload

@@ -19,6 +19,13 @@ public partial class App : System.Windows.Application
     {
         base.OnStartup(e);
 
+        // Global UI exception guard so transient COM/Clipboard/WinRT errors never crash BrokenMic
+        DispatcherUnhandledException += (_, args) =>
+        {
+            args.Handled = true;
+            try { _tray?.ShowAlertToast("BrokenMic Notice", args.Exception.Message, true); } catch { }
+        };
+
         _singleInstanceMutex = new Mutex(true, "BrokenMic_SingleInstance_Mutex", out bool isNew);
         if (!isNew)
         {

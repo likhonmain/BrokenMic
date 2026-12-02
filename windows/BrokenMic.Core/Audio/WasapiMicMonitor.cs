@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Microsoft.Win32;
 using NAudio.CoreAudioApi;
 using NAudio.CoreAudioApi.Interfaces;
 
@@ -202,7 +203,73 @@ public sealed class WasapiMicMonitor : IDisposable
                 return (true, name);
             }
         }
+
+        // Secondary fallback: Windows native Microphone Privacy ConsentStore
+        // (catches UWP/Packaged apps like Windows Sound Recorder or Edge/Teams if WASAPI session list lags)
+        if (!_includeSelfForTest)
+        {
+            var (regActive, regApp) = CheckWindowsMicPrivacyRegistry();
+            if (regActive)
+                return (true, regApp);
+        }
+
         return (false, "");
+    }
+
+    private static (bool Active, string AppName) CheckWindowsMicPrivacyRegistry()
+    {
+        const string rootPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone";
+        try
+        {
+            using var root = Registry.CurrentUser.OpenSubKey(rootPath);
+            if (root == null) return (false, "");
+
+            foreach (string subName in root.GetSubKeyNames())
+            {
+                if (subName.Equals("NonPackaged", StringComparison.OrdinalIgnoreCase))
+                {
+                    using var nonPkg = root.OpenSubKey("NonPackaged");
+                    if (nonPkg == null) continue;
+                    foreach (string appKey in nonPkg.GetSubKeyNames())
+                    {
+                        if (appKey.Contains("BrokenMic", StringComparison.OrdinalIgnoreCase)) continue;
+                        if (IsConsentSubKeyActive(nonPkg, appKey))
+                        {
+                            string exe = Path.GetFileNameWithoutExtension(appKey.Replace('#', '\\'));
+                            return (true, string.IsNullOrWhiteSpace(exe) ? "Windows App" : exe);
+                        }
+                    }
+                }
+                else
+                {
+                    if (subName.Contains("BrokenMic", StringComparison.OrdinalIgnoreCase)) continue;
+                    if (IsConsentSubKeyActive(root, subName))
+                    {
+                        string friendly = subName.Split('_')[0];
+                        int dot = friendly.LastIndexOf('.');
+                        if (dot >= 0 && dot < friendly.Length - 1) friendly = friendly[(dot + 1)..];
+                        return (true, friendly);
+                    }
+                }
+            }
+        }
+        catch { }
+        return (false, "");
+    }
+
+    private static bool IsConsentSubKeyActive(RegistryKey parent, string name)
+    {
+        try
+        {
+            using var k = parent.OpenSubKey(name);
+            if (k == null) return false;
+            object? startObj = k.GetValue("LastUsedTimeStart");
+            object? stopObj = k.GetValue("LastUsedTimeStop");
+            if (startObj is long start && stopObj is long stop && start > 0 && stop == 0)
+                return true;
+        }
+        catch { }
+        return false;
     }
 
     private static string ResolveProcessName(uint pid, string? displayName)

@@ -97,6 +97,18 @@ public static class NetworkInfoHelper
 
     public static string GetLocalBluetoothMac()
     {
+        // Prefer the real WinRT Bluetooth Radio hardware MAC address first
+        try
+        {
+            var adapter = Windows.Devices.Bluetooth.BluetoothAdapter.GetDefaultAsync().AsTask().GetAwaiter().GetResult();
+            if (adapter != null && adapter.BluetoothAddress != 0)
+            {
+                string hex = adapter.BluetoothAddress.ToString("X12");
+                return $"{hex[0..2]}:{hex[2..4]}:{hex[4..6]}:{hex[6..8]}:{hex[8..10]}:{hex[10..12]}";
+            }
+        }
+        catch { }
+
         try
         {
             foreach (var ni in NetworkInterface.GetAllNetworkInterfaces())

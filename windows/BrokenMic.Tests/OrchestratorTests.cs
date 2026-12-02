@@ -171,6 +171,93 @@ public class OrchestratorTests
         Assert.True(returnedIdle);
     }
 
+    [Fact]
+    public async Task SelfHealingHeartbeat_AndLanToTailscaleSwitch_WorkReliably()
+    {
+        var cfg = new AppConfig
+        {
+            MasterEnabled = true,
+            CaptureMode = CaptureMode.AlwaysActive,
+            UdpPort = 49130,
+            TcpPort = 49131,
+            EnableBleBeacon = false,
+            EnableBluetoothRfcomm = false,
+            EnableUsbAdbBridge = false
+        };
+
+        using var orch = new TransportOrchestrator(cfg);
+        await orch.StartAsync(headless: true);
+        var serverEp = new IPEndPoint(IPAddress.Loopback, cfg.UdpPort);
+
+        // 1) Phone connects initially via LAN
+        using var lanSock = new UdpClient(0);
+        var helloLan = BmicPacket.CreateJson(PacketType.Hello, new HelloPayload
+        {
+            DeviceId = "phone-switch",
+            DeviceName = "OnePlus 15",
+            Transport = "LAN",
+            Codec = "OPUS"
+        }, seq: 1).Serialize();
+        await lanSock.SendAsync(helloLan, helloLan.Length, serverEp);
+        var ack1Raw = await ReceiveWithTimeoutAsync(lanSock, 2000);
+        Assert.True(BmicPacket.TryParse(ack1Raw, out var ack1) && ack1!.Type == PacketType.HelloAck);
+        Assert.Equal(TransportKind.Lan, orch.GetSnapshot().ActiveTransport);
+
+        // 2) Immediately switch same phone to Tailscale on a brand-new UDP socket (downgrade priority LAN -> TAILSCALE!)
+        using var tsSock = new UdpClient(0);
+        var helloTs = BmicPacket.CreateJson(PacketType.Hello, new HelloPayload
+        {
+            DeviceId = "phone-switch",
+            DeviceName = "OnePlus 15",
+            Transport = "TAILSCALE",
+            Codec = "OPUS",
+            RemoteMode = true
+        }, seq: 2).Serialize();
+        await tsSock.SendAsync(helloTs, helloTs.Length, serverEp);
+        var ack2Raw = await ReceiveWithTimeoutAsync(tsSock, 2000);
+        Assert.True(BmicPacket.TryParse(ack2Raw, out var ack2) && ack2!.Type == PacketType.HelloAck);
+        Assert.Equal(TransportKind.Tailscale, orch.GetSnapshot().ActiveTransport);
+
+        // 3) Simulate phone stuck in IDLE/Standby: verify PC self-heals by sending PING with RoleActive+PcWantCapture
+        //    AND re-sending CMD_CAPTURE(true) automatically on the new Tailscale socket!
+        var idleStatus = BmicPacket.CreateJson(PacketType.Status, new PhoneStatusPayload
+        {
+            State = "IDLE",
+            BatteryPct = 85
+        }, seq: 3).Serialize();
+        await tsSock.SendAsync(idleStatus, idleStatus.Length, serverEp);
+
+        bool sawSelfHealCmd = false;
+        bool sawHeartbeatFlags = false;
+        var deadline = DateTime.UtcNow.AddSeconds(3);
+        while (DateTime.UtcNow < deadline && (!sawSelfHealCmd || !sawHeartbeatFlags))
+        {
+            try
+            {
+                var raw = await ReceiveWithTimeoutAsync(tsSock, 1500);
+                if (!BmicPacket.TryParse(raw, out var pkt) || pkt == null) continue;
+                if (pkt.Type == PacketType.CmdCapture)
+                {
+                    var cmd = pkt.DeserializeJson<CmdCapturePayload>();
+                    if (cmd?.Capture == true && cmd.Role == "ACTIVE") sawSelfHealCmd = true;
+                }
+                else if (pkt.Type == PacketType.Ping)
+                {
+                    if ((pkt.Flags & (PacketFlags.RoleActive | PacketFlags.PcWantCapture)) ==
+                        (PacketFlags.RoleActive | PacketFlags.PcWantCapture))
+                    {
+                        sawHeartbeatFlags = true;
+                    }
+                }
+            }
+            catch (OperationCanceledException) { break; }
+        }
+
+        _out.WriteLine($"Self-healing verified: sawSelfHealCmd={sawSelfHealCmd}, sawHeartbeatFlags={sawHeartbeatFlags}, transport={orch.GetSnapshot().ActiveTransport}");
+        Assert.True(sawSelfHealCmd, "PC did not immediately resend CMD_CAPTURE(true) when phone reported IDLE!");
+        Assert.True(sawHeartbeatFlags, "PC 1s PING heartbeat did not carry RoleActive | PcWantCapture flags!");
+    }
+
     private static async Task<byte[]> ReceiveWithTimeoutAsync(UdpClient udp, int timeoutMs)
     {
         using var cts = new CancellationTokenSource(timeoutMs);

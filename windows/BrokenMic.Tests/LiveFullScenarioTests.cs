@@ -44,14 +44,22 @@ public class LiveFullScenarioTests
             EnableBleBeacon = true,
             EnableBluetoothRfcomm = true,
             EnableUsbAdbBridge = false,
-            EnableNoiseSuppression = true,
-            EnableHighPassFilter = true
+            EnableNoiseSuppression = false,
+            EnableHighPassFilter = false,
+            EnableNoiseGate = false
         };
 
         using var orch = new TransportOrchestrator(cfg);
         orch.MicMonitor.IncludeSelfProcessForTesting = true;
         await orch.StartAsync(headless: false);
         _out.WriteLine($"[STEP 1] PC AutoOnDemand Server UP on LAN={orch.CurrentLanIp}:{cfg.UdpPort}");
+
+        // Clear saved pc_lan_ip on the phone and start BrokenMicService cleanly for true cold Zero-Touch discovery
+        RunAdbSu(adbTarget, "am startservice -a com.likhon.brokenmic.STOP_MASTER -n com.likhon.brokenmic/.service.BrokenMicService");
+        await Task.Delay(300);
+        WritePhonePrefs(adbTarget, masterEnabled: true, remoteTs: true, pcLanIp: "", pcTsIp: orch.CurrentTailscaleIp);
+        await Task.Delay(250);
+        RunAdbSu(adbTarget, "am start-foreground-service -a com.likhon.brokenmic.START_MASTER -n com.likhon.brokenmic/.service.BrokenMicService");
 
         // 1. Wait for ZERO-TOUCH auto-discovery (prefs had NO pc_lan_ip!)
         var discSw = Stopwatch.StartNew();
@@ -73,7 +81,7 @@ public class LiveFullScenarioTests
 
         // 3. Open REAL Windows capture session -> verify WASAPI On-Demand wakes OnePlus 15 mic and audio arrives!
         using var en = new MMDeviceEnumerator();
-        using var capDev = en.GetDevice(captures[0].Id);
+        using var capDev = VirtualCableHelper.FindBestCaptureDevice(en) ?? en.GetDevice(captures[0].Id);
         using var winCap = new WasapiCapture(capDev);
 
         var wakeSw = Stopwatch.StartNew();
@@ -162,6 +170,110 @@ public class LiveFullScenarioTests
 
         // Clean up adb reverse so Wi-Fi stays default
         RunAdb($"-s {adbTarget} reverse --remove tcp:{cfg.TcpPort}");
+    }
+
+    [Fact]
+    public async Task LiveTailscale_StreamsRealOpusAudioOverTailscaleMesh()
+    {
+        if (Environment.GetEnvironmentVariable("BROKENMIC_LIVE_SCENARIOS") != "1")
+        {
+            _out.WriteLine("Skipped (set BROKENMIC_LIVE_SCENARIOS=1 to run live Tailscale scenario).");
+            return;
+        }
+
+        string adbTarget = Environment.GetEnvironmentVariable("BROKENMIC_ADB_TARGET") ?? "";
+        Assert.False(string.IsNullOrWhiteSpace(adbTarget), "Set BROKENMIC_ADB_TARGET to run live Tailscale test.");
+
+        string pcTsIp = NetworkInfoHelper.GetTailscaleIpv4();
+        string pcLanIp = NetworkInfoHelper.GetPrimaryLanIpv4();
+        if (string.IsNullOrWhiteSpace(pcTsIp))
+        {
+            _out.WriteLine("Skipping live Tailscale test: Tailscale IPv4 not active on PC.");
+            return;
+        }
+
+        // Disable LAN discovery on this orchestrator + point phone's saved LAN IP to TEST-NET-2 (unreachable)
+        // so the real Android TransportManager must fall back to Tailscale UDP (100.x -> 100.x), exactly like mobile data!
+        var cfg = new AppConfig
+        {
+            MasterEnabled = true,
+            CaptureMode = CaptureMode.AlwaysActive,
+            UdpPort = ProtocolConstants.DefaultUdpPort,
+            TcpPort = ProtocolConstants.DefaultTcpPort,
+            EnableBleBeacon = false,
+            EnableBluetoothRfcomm = false,
+            EnableUsbAdbBridge = false,
+            EnableLanDiscovery = false,
+            EnableNoiseSuppression = false,
+            EnableHighPassFilter = false,
+            EnableNoiseGate = false
+        };
+
+        try
+        {
+            RunAdbSu(adbTarget, "am startservice -a com.likhon.brokenmic.STOP_MASTER -n com.likhon.brokenmic/.service.BrokenMicService");
+            await Task.Delay(400);
+            WritePhonePrefs(adbTarget, masterEnabled: true, remoteTs: true, pcLanIp: "198.51.100.1", pcTsIp: pcTsIp);
+
+            using var orch = new TransportOrchestrator(cfg);
+            await orch.StartAsync(headless: true);
+            _out.WriteLine($"[TAILSCALE] PC listening on Tailscale IP={pcTsIp}:{cfg.UdpPort} (LAN discovery OFF)");
+
+            await Task.Delay(300);
+            RunAdbSu(adbTarget, "am start-foreground-service -a com.likhon.brokenmic.START_MASTER -n com.likhon.brokenmic/.service.BrokenMicService");
+
+            var sw = Stopwatch.StartNew();
+            LiveTelemetrySnapshot snap = orch.GetSnapshot();
+            while (sw.Elapsed.TotalSeconds < 15)
+            {
+                await Task.Delay(150);
+                snap = orch.GetSnapshot();
+                if (snap.ActiveTransport == TransportKind.Tailscale && snap.PacketsReceived >= 1) break;
+            }
+            double connectToFirstAudioMs = sw.Elapsed.TotalMilliseconds;
+
+            Assert.Equal(TransportKind.Tailscale, snap.ActiveTransport);
+            Assert.True(snap.PacketsReceived >= 1, $"No Tailscale Opus audio received! State={snap.IndicatorState}, Transport={snap.ActiveTransport}");
+
+            // Stream for 4 seconds over real Tailscale WireGuard tunnel
+            await Task.Delay(4000);
+            snap = orch.GetSnapshot();
+            _out.WriteLine($"[PASS TAILSCALE] Connected & streaming via Tailscale ({pcTsIp}) in {connectToFirstAudioMs:F0} ms!");
+            _out.WriteLine($"[LIVE TAILSCALE METRICS] Phone='{snap.ActivePhoneName}', RTT={snap.RttMs:F2} ms, Jitter={snap.JitterMs:F2} ms, PhoneEnc={snap.PhoneEncodeUs / 1000.0:F2} ms, PcDec={snap.DecodeMs:F2} ms, rx={snap.PacketsReceived}, lost={snap.PacketsLost} ({snap.PacketLossPct:F2}%)");
+
+            Assert.Equal(MicIndicatorState.Live, snap.IndicatorState);
+            Assert.True(snap.PacketsReceived >= 120, $"Expected >=120 Opus frames over 4s Tailscale stream, got {snap.PacketsReceived}");
+            Assert.True(snap.PacketLossPct < 5.0, $"Tailscale packet loss too high: {snap.PacketLossPct:F2}%");
+        }
+        finally
+        {
+            // Restore clean LAN + Tailscale prefs for daily use
+            RunAdbSu(adbTarget, "am startservice -a com.likhon.brokenmic.STOP_MASTER -n com.likhon.brokenmic/.service.BrokenMicService");
+            await Task.Delay(300);
+            WritePhonePrefs(adbTarget, masterEnabled: false, remoteTs: true, pcLanIp: pcLanIp, pcTsIp: pcTsIp);
+        }
+    }
+
+    private static void WritePhonePrefs(string adbTarget, bool masterEnabled, bool remoteTs, string pcLanIp, string pcTsIp)
+    {
+        RunAdbSu(adbTarget,
+            "mkdir -p /data/data/com.likhon.brokenmic/shared_prefs\n" +
+            "cat > /data/data/com.likhon.brokenmic/shared_prefs/brokenmic_prefs.xml << 'EOF'\n" +
+            "<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n" +
+            "<map>\n" +
+            $"    <boolean name=\"master_enabled\" value=\"{(masterEnabled ? "true" : "false")}\" />\n" +
+            $"    <boolean name=\"remote_tailscale_mode\" value=\"{(remoteTs ? "true" : "false")}\" />\n" +
+            "    <boolean name=\"hw_ns\" value=\"false\" />\n" +
+            "    <string name=\"codec\">OPUS</string>\n" +
+            $"    <string name=\"pc_lan_ip\">{pcLanIp}</string>\n" +
+            $"    <string name=\"pc_tailscale_ip\">{pcTsIp}</string>\n" +
+            "    <int name=\"udp_port\" value=\"48720\" />\n" +
+            "</map>\n" +
+            "EOF\n" +
+            "uid=$(stat -c %u /data/data/com.likhon.brokenmic)\n" +
+            "chown $uid:$uid /data/data/com.likhon.brokenmic/shared_prefs/brokenmic_prefs.xml\n" +
+            "chmod 660 /data/data/com.likhon.brokenmic/shared_prefs/brokenmic_prefs.xml\n" +
+            "am force-stop com.likhon.brokenmic");
     }
 
     private static string RunAdb(string args)

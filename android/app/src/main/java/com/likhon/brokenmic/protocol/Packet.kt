@@ -42,6 +42,8 @@ object ProtocolConstants {
     const val FLAG_MUTED = 0x0002
     const val FLAG_YIELDED = 0x0004
     const val FLAG_REMOTE = 0x0008
+    const val FLAG_PC_WANT_CAPTURE = 0x0010
+    const val FLAG_ROLE_ACTIVE = 0x0020
 }
 
 data class BmicPacket(

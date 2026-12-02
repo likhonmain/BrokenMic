@@ -1,9 +1,9 @@
 <Window x:Class="BrokenMic.App.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="BrokenMic — Unified Phone Microphone"
-        Width="860" Height="700"
-        MinWidth="760" MinHeight="620"
+        Title="BrokenMic — Phone Microphone for Windows"
+        Width="840" Height="650"
+        MinWidth="740" MinHeight="580"
         Background="#0F1218"
         Foreground="#E2E8F0"
         WindowStartupLocation="CenterScreen"
@@ -56,10 +56,10 @@
                     <StackPanel Orientation="Horizontal">
                         <TextBlock Text="BrokenMic" FontSize="24" FontWeight="Bold" Foreground="#F8FAFC"/>
                         <Border Background="#1E293B" CornerRadius="6" Padding="7,2" Margin="10,4,0,4" VerticalAlignment="Center">
-                            <TextBlock Text="v1.0" Foreground="#38BDF8" FontSize="11" FontWeight="SemiBold"/>
+                            <TextBlock Text="v1.1" Foreground="#38BDF8" FontSize="11" FontWeight="SemiBold"/>
                         </Border>
                     </StackPanel>
-                    <TextBlock Text="Zero-touch wireless phone microphone • USB / Wi-Fi / Tailscale / Bluetooth"
+                    <TextBlock Text="Phone microphone input only • USB / Wi-Fi / Tailscale / Bluetooth"
                                Foreground="#94A3B8" FontSize="12"/>
                 </StackPanel>
 
@@ -72,7 +72,7 @@
                         Click="MasterPowerBtn_Click"/>
             </Grid>
 
-            <!-- VB-CABLE Warning Banner (auto-hidden when VB-CABLE is detected) -->
+            <!-- Virtual Mic Driver Install Banner (only shown if VB-CABLE isn't installed yet) -->
             <Border x:Name="VbCableBanner" Background="#3B1D1D" BorderBrush="#EF4444" BorderThickness="1"
                     CornerRadius="10" Padding="14,10" Margin="0,0,0,12" Visibility="Collapsed">
                 <Grid>
@@ -81,19 +81,33 @@
                         <ColumnDefinition Width="Auto"/>
                     </Grid.ColumnDefinitions>
                     <StackPanel Grid.Column="0" VerticalAlignment="Center">
-                        <TextBlock Text="Virtual Microphone Loopback Cable Recommended (VB-CABLE)"
+                        <TextBlock Text="Virtual Microphone Driver Needed (One-Time Setup)"
                                    FontWeight="SemiBold" Foreground="#FCA5A5" FontSize="13"/>
                         <TextBlock x:Name="VbCableBannerDetail"
-                                   Text="VB-CABLE wasn't detected. AudioRelay's virtual cable does not loop back directly. Click Install VB-CABLE (free, Microsoft-signed) so Discord/Zoom/Meet receive phone audio."
+                                   Text="Install VB-CABLE (free, Microsoft-signed) so Windows apps see 'Broken Mic' as an audio input. Keep your real speakers/earbuds selected as Windows Output."
                                    Foreground="#FECACA" FontSize="11" TextWrapping="Wrap" Margin="0,2,10,0"/>
                     </StackPanel>
                     <Button x:Name="InstallVbCableBtn" Grid.Column="1" Style="{StaticResource PillBtn}"
-                            Background="#DC2626" BorderBrush="#F87171" Content="Install VB-CABLE"
+                            Background="#DC2626" BorderBrush="#F87171" Content="Install Driver"
                             VerticalAlignment="Center" Click="InstallVbCableBtn_Click"/>
                 </Grid>
             </Border>
 
-            <!-- Live Status + Real-Time Meter + Measured Metrics -->
+            <!-- Warning if Windows accidentally set VB-CABLE as Default Speakers -->
+            <Border x:Name="SpeakerWarnBanner" Background="#3A2B12" BorderBrush="#F59E0B" BorderThickness="1"
+                    CornerRadius="10" Padding="12,9" Margin="0,0,0,12" Visibility="Collapsed">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" VerticalAlignment="Center" TextWrapping="Wrap" Foreground="#FDE68A" FontSize="12"
+                               Text="Windows set CABLE Input as your default speaker output. Open Windows Sound Settings and pick your real Speakers/Earbuds under Output."/>
+                    <Button Grid.Column="1" Style="{StaticResource PillBtn}" Content="Sound Settings" Margin="10,0,0,0" Click="OpenSoundSettingsBtn_Click"/>
+                </Grid>
+            </Border>
+
+            <!-- Live Status + Real-Time Voice Meter + Measured Metrics -->
             <Border Style="{StaticResource Card}">
                 <StackPanel>
                     <Grid>
@@ -110,7 +124,7 @@
                         <TextBlock x:Name="DbReadoutText" Grid.Column="2" Text="-96.0 dBFS" FontFamily="Consolas" FontSize="13" Foreground="#38BDF8" VerticalAlignment="Center"/>
                     </Grid>
 
-                    <!-- Wide Live Audio Meter -->
+                    <!-- Live Voice Level Meter -->
                     <Border Background="#0B0E14" CornerRadius="6" Height="16" Margin="0,12,0,12" Padding="2">
                         <Grid>
                             <Border x:Name="MeterFillBar" HorizontalAlignment="Left" Width="0" CornerRadius="4" Background="#22C55E"/>
@@ -161,22 +175,22 @@
                     <ColumnDefinition Width="0.85*"/>
                 </Grid.ColumnDefinitions>
 
-                <!-- LEFT COLUMN: Audio Routing, DSP, Connected Phones -->
+                <!-- LEFT COLUMN: Connected Phones, Virtual Microphone Input, Clean Audio Controls -->
                 <StackPanel Grid.Column="0">
-                    <!-- Connected Phones Card (Multi-phone arbitration) -->
+                    <!-- Connected Phones Card -->
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
                             <TextBlock Text="CONNECTED PHONES (First-Wins • 1-Click Switch)" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,8"/>
-                            <TextBlock x:Name="NoPhonesHint" Text="No phones connected yet. Toggle BrokenMic ON on your phone or scan the QR code."
+                            <TextBlock x:Name="NoPhonesHint" Text="No phones connected yet. Toggle BrokenMic ON on your phone."
                                        Foreground="#64748B" FontSize="12"/>
                             <StackPanel x:Name="PhonesListPanel"/>
                         </StackPanel>
                     </Border>
 
-                    <!-- Audio Routing & On-Demand Mode Card -->
+                    <!-- Simple Input-Only Virtual Microphone Card (Zero Output Clutter!) -->
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
-                            <TextBlock Text="AUDIO ROUTING &amp; ON-DEMAND TRIGGER" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,10"/>
+                            <TextBlock Text="WINDOWS MICROPHONE INPUT" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,10"/>
 
                             <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                                 <RadioButton x:Name="ModeAutoRadio" Content="Auto On-Demand (Recommended)" Foreground="#E2E8F0"
@@ -185,39 +199,34 @@
                                              GroupName="CapMode" Checked="CaptureMode_Changed"/>
                             </StackPanel>
 
-                            <TextBlock Text="Virtual Cable Output (Play phone audio into):" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,4"/>
-                            <ComboBox x:Name="RenderDeviceCombo" Height="30" Margin="0,0,0,10" SelectionChanged="AudioDevice_Changed"/>
+                            <TextBlock x:Name="VirtualMicStatusText" Text="Checking virtual microphone..." FontSize="12.5" Foreground="#E2E8F0" TextWrapping="Wrap"/>
 
-                            <TextBlock Text="Monitored Virtual Microphone (Detect Windows apps using mic):" FontSize="11" Foreground="#94A3B8" Margin="0,0,0,4"/>
-                            <ComboBox x:Name="CaptureDeviceCombo" Height="30" Margin="0,0,0,10" SelectionChanged="AudioDevice_Changed"/>
-
-                            <StackPanel Orientation="Horizontal">
-                                <Button Style="{StaticResource PillBtn}" Content="Refresh Devices" Margin="0,0,8,0" Click="RefreshDevicesBtn_Click"/>
-                                <Button x:Name="VerifyLoopbackBtn" Style="{StaticResource PillBtn}" Content="Verify Loopback" Click="VerifyLoopbackBtn_Click"/>
-                            </StackPanel>
-                            <TextBlock x:Name="LoopbackStatusText" Foreground="#94A3B8" FontSize="11" Margin="0,8,0,0" TextWrapping="Wrap"/>
+                            <WrapPanel Margin="0,10,0,0">
+                                <Button x:Name="RenameMicBtn" Style="{StaticResource PillBtn}" Content="Rename Input to 'Broken Mic'"
+                                        Background="#0F3A2A" BorderBrush="#22C55E" Margin="0,0,8,6" Click="RenameMicBtn_Click"/>
+                                <Button Style="{StaticResource PillBtn}" Content="Windows Sound Input" Margin="0,0,8,6" Click="OpenSoundSettingsBtn_Click"/>
+                            </WrapPanel>
                         </StackPanel>
                     </Border>
 
-                    <!-- DSP Controls Card -->
+                    <!-- Clean Raw Audio Controls (All optional filters OFF by default!) -->
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
-                            <TextBlock Text="STUDIO VOICE DSP" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,10"/>
+                            <TextBlock Text="AUDIO LEVEL &amp; OPTIONAL FILTERS (Raw Voice by Default)" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,10"/>
                             <Grid Margin="0,0,0,10">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>
                                     <ColumnDefinition Width="*"/>
                                     <ColumnDefinition Width="52"/>
                                 </Grid.ColumnDefinitions>
-                                <TextBlock Grid.Column="0" Text="Input Gain" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                                <TextBlock Grid.Column="0" Text="Mic Gain" VerticalAlignment="Center" Margin="0,0,10,0"/>
                                 <Slider x:Name="GainSlider" Grid.Column="1" Minimum="0.2" Maximum="4.0" Value="1.0"
                                         TickFrequency="0.1" IsSnapToTickEnabled="True" ValueChanged="DspSetting_Changed"/>
                                 <TextBlock x:Name="GainValueText" Grid.Column="2" Text="1.0x" HorizontalAlignment="Right" VerticalAlignment="Center" FontFamily="Consolas"/>
                             </Grid>
                             <WrapPanel>
-                                <CheckBox x:Name="NoiseSuppressCheck" Content="Spectral Noise Suppression" Foreground="#E2E8F0" Margin="0,0,16,6" Checked="DspSetting_Changed" Unchecked="DspSetting_Changed"/>
-                                <CheckBox x:Name="HighPassCheck" Content="80 Hz High-Pass" Foreground="#E2E8F0" Margin="0,0,16,6" Checked="DspSetting_Changed" Unchecked="DspSetting_Changed"/>
-                                <CheckBox x:Name="NoiseGateCheck" Content="Noise Gate (-48 dB)" Foreground="#E2E8F0" Margin="0,0,16,6" Checked="DspSetting_Changed" Unchecked="DspSetting_Changed"/>
+                                <CheckBox x:Name="HighPassCheck" Content="80 Hz Rumble Filter (Optional)" Foreground="#E2E8F0" Margin="0,0,16,4" Checked="DspSetting_Changed" Unchecked="DspSetting_Changed"/>
+                                <CheckBox x:Name="NoiseGateCheck" Content="Noise Gate -48 dB (Optional)" Foreground="#E2E8F0" Margin="0,0,16,4" Checked="DspSetting_Changed" Unchecked="DspSetting_Changed"/>
                             </WrapPanel>
                         </StackPanel>
                     </Border>
@@ -227,17 +236,17 @@
                 <StackPanel Grid.Column="2">
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
-                            <TextBlock Text="PAIRING &amp; TRANSPORTS" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,8"/>
+                            <TextBlock Text="PAIRING &amp; CONNECTION INFO" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,8"/>
 
                             <Border Background="#FFFFFF" CornerRadius="10" Padding="8" HorizontalAlignment="Center" Margin="0,4,0,10">
-                                <Image x:Name="QrImage" Width="156" Height="156"/>
+                                <Image x:Name="QrImage" Width="148" Height="148"/>
                             </Border>
 
                             <TextBlock x:Name="NetInfoText" FontFamily="Consolas" FontSize="11" Foreground="#CBD5E1" TextWrapping="Wrap"/>
 
                             <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
                                 <Button Style="{StaticResource PillBtn}" Content="Refresh IPs" Margin="0,0,8,0" Click="RefreshNetBtn_Click"/>
-                                <Button Style="{StaticResource PillBtn}" Content="Copy Pairing JSON" Click="CopyPairingBtn_Click"/>
+                                <Button x:Name="CopyPairingBtn" Style="{StaticResource PillBtn}" Content="Copy Pairing Info" Click="CopyPairingBtn_Click"/>
                             </StackPanel>
                         </StackPanel>
                     </Border>
@@ -247,7 +256,7 @@
                             <TextBlock Text="DESKTOP EXPERIENCE" FontSize="11" FontWeight="Bold" Foreground="#94A3B8" Margin="0,0,0,8"/>
                             <CheckBox x:Name="HudEnabledCheck" Content="Auto-show Floating Live HUD Pill" Foreground="#E2E8F0" Margin="0,0,0,8" Checked="UiPref_Changed" Unchecked="UiPref_Changed"/>
                             <CheckBox x:Name="StartWithWinCheck" Content="Start BrokenMic with Windows" Foreground="#E2E8F0" Margin="0,0,0,8" Checked="UiPref_Changed" Unchecked="UiPref_Changed"/>
-                            <Button Style="{StaticResource PillBtn}" Content="Open Windows Bluetooth Settings" Margin="0,4,0,0" Click="OpenBtSettingsBtn_Click"/>
+                            <Button Style="{StaticResource PillBtn}" Content="Pair Phone in Bluetooth Settings" Margin="0,4,0,0" Click="OpenBtSettingsBtn_Click"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>

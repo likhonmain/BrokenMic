@@ -80,9 +80,9 @@ flowchart LR
     subgraph PC["💻 Windows 10 / 11 (.NET 8 Tray + Dashboard + HUD)"]
         RX["Multi-Transport Server<br/>UDP / TCP / WinRT RFCOMM + BLE"]
         JB["Adaptive Jitter Buffer<br/>Opus FEC / PLC Decoder"]
-        DSP["Studio Voice DSP<br/>80Hz HPF + Spectral Wiener<br/>Noise Suppressor + Limiter"]
-        VBC["VB-CABLE Virtual Mic<br/>CABLE Input → CABLE Output"]
-        MON["WASAPI IAudioSessionManager2<br/>On-Demand Capture Detector"]
+        DSP["Clean Voice Pipeline<br/>Raw Transparent Default<br/>+ Optional 80Hz HPF / Gate / Limiter"]
+        VBC["Broken Mic Virtual Input<br/>(VB-CABLE Backend)"]
+        MON["WASAPI + Mic Privacy Monitor<br/>On-Demand Capture Detector"]
         HUD["Auto-Appearing Floating HUD<br/>10-Bar Meter + Error Toasts"]
         RX --> JB --> DSP --> VBC
         VBC -.->|Active App Detected| MON
@@ -123,9 +123,10 @@ Even if you're **mid-call on your PC** and a phone call arrives or you record a 
 * **Color-Coded System Tray Icon:** `Gray` = OFF · `Cyan` = Standby (mic free) · `Green` = LIVE · `Amber` = Yielded/Muted · `Red` = Alert/Error (+ Windows toast).
 * **Mobile Indicators:** Rich ongoing notification with **Mute** &amp; **Turn Off** buttons, toggleable floating live pill when PC is capturing, optional gentle haptic buzz on start/stop, and **2 Quick Settings tiles** (`BrokenMic` Master ON/OFF &amp; `Remote Mic`).
 
-### 🎛️ Multi-Phone Friendly &amp; Studio Voice DSP
+### 🎛️ Multi-Phone Friendly &amp; Clean Raw Voice Default
 * **1-Click Master ON/OFF** on both PC and phone so multiple phones never fight — and if two phones *are* both ON, **First-Connected Wins + Preferred Primary + 1-Click Switch** in the PC Dashboard handles it cleanly.
-* **Built-In Studio DSP (PC-side):** 80 Hz Butterworth rumble filter + 512-pt overlap-add Spectral Wiener noise suppressor (optional native `rnnoise.dll` drop-in supported too) + Noise Gate + Gain (`0.2x–4.0x`) + Soft-Knee Limiter.
+* **Bit-Transparent Raw Voice by Default:** Zero crackly software filtering out of the box — your phone's clean microphone goes straight to Windows. Optional **Input Gain (`0.2x–4.0x`)**, **80 Hz Low-Cut Rumble Filter**, **Smooth Noise Gate**, and drop-in native `rnnoise.dll` are available when you want them.
+* **Zero Output Clutter + 1-Click `"Broken Mic"` Rename:** BrokenMic manages its virtual audio backend completely automatically (no output dropdowns or cable settings to mess with) and lets you rename the Windows input microphone cleanly to **`Broken Mic`** in one click.
 
 ---
 
@@ -135,18 +136,17 @@ Every figure below was **measured directly on real hardware** (**Windows 11 25H2
 
 | Measurement | Verified Result |
 | :--- | :--- |
-| **Automated Test Suite (`BrokenMic.Tests`, Release)** | **18 / 18 Passed** (`0` warnings, `0` errors) |
-| **Live Room Wi-Fi RTT (Opus 48 kHz, 20 ms frames)** | **14.76 – 23.23 ms** (avg **16.76 – 21.65 ms**, **0.00% loss**) |
-| **Live Room Wi-Fi Jitter (RFC 3550)** | **2.51 – 4.28 ms** avg |
-| **Zero-Touch Cold LAN Auto-Discovery (blank prefs)** | **2.5 – 2.6 s** (reconnects in **<50 ms** once cached) |
-| **Phone Opus 48 kHz Encode (`complexity = 3`)** | **3.22 – 5.41 ms** warmed-up |
-| **PC Opus Decode + Spectral Wiener DSP (`Release`)** | **0.20 – 0.38 ms** per 20 ms frame |
-| **Spectral Wiener Noise Reduction** | **6.4 dB** stationary noise floor reduction (`0.42 ms` CPU) |
+| **Automated Test Suite (`BrokenMic.Tests`, Release)** | **22 / 22 Passed** (`0` warnings, `0` errors) |
+| **Live Room Wi-Fi RTT (Opus 48 kHz, 20 ms frames)** | **14.76 – 23.23 ms** (avg **20.50 ms**, **0.00% loss**) |
+| **Live Tailscale Mesh RTT (`100.x → 100.x`, Opus 48 kHz)** | **17.96 ms** avg (**3.26 ms** jitter, **0.18 ms** PC decode) |
+| **Live Room Wi-Fi Jitter (RFC 3550)** | **2.51 – 4.18 ms** avg |
+| **Zero-Touch Cold LAN Auto-Discovery (blank prefs)** | **621 ms** (reconnects in **&lt;50 ms** once cached) |
+| **Phone Opus 48 kHz Encode (`complexity = 3`)** | **3.22 – 7.52 ms** |
+| **PC Opus Decode + Raw Voice Pipeline (`Release`)** | **0.18 – 0.38 ms** per 20 ms frame |
 | **80 Hz High-Pass Rumble Attenuation (30 Hz vs 1 kHz)** | **17.1 dB** attenuation |
-| **WASAPI On-Demand Capture Detection** | **131.8 – 139.5 ms** |
-| **On-Demand Trigger → First Live Opus Frame** | **244.6 – 294.3 ms** |
-| **Pre-Emptive Yield IPC → PC Paused** | **229.4 – 262.7 ms** (**0** leaked frames; auto-resumes in **~1.0 s**) |
-| **Windows `BrokenMic.exe` Memory Footprint** | **30.3 MB RAM** |
+| **WASAPI On-Demand Capture Detection (`Broken Mic`)** | **125.3 – 139.5 ms** |
+| **On-Demand Trigger → First Live Opus Frame** | **244.6 – 355.3 ms** |
+| **Pre-Emptive Yield IPC → PC Paused** | **229.4 – 263.4 ms** (**0** leaked frames; auto-resumes in **927 ms**) |
 | **Vector / LSPosed Hook in `system_server` (Android 16)** | **Verified Active** (`AppOpsService` + `ActiveServices`) |
 
 ---
@@ -156,9 +156,9 @@ Every figure below was **measured directly on real hardware** (**Windows 11 25H2
 ### Step 1 — Windows PC
 1. Download **`BrokenMic-Windows-x64-Standalone.exe`** *(no .NET install needed!)* from the [**Latest Release**](https://github.com/likhonmain/BrokenMic/releases/latest) and run it.
 2. When Windows Defender Firewall asks, allow **Private &amp; Public** networks.
-3. Click the red **Install VB-CABLE** button inside BrokenMic (1-click official Microsoft-signed virtual loopback driver), click **Refresh Devices**, then **Verify Loopback**.
-4. In Windows **Settings → System → Sound → Input**, set **`CABLE Output (VB-Audio Virtual Cable)`** as your default microphone.
-5. *(Optional)* Check **Start BrokenMic with Windows**, pair your phone in Windows Bluetooth Settings (for offline RFCOMM), and sign in to **Tailscale** (for mobile data / remote use).
+3. If prompted, click **Install Virtual Mic Driver** (installs the free Microsoft-signed VB-CABLE backend once), then click **Rename Input to "Broken Mic"**.
+4. In Windows **Settings → System → Sound → Input**, choose **`Broken Mic`** as your default microphone *(leave your **Output** on your normal laptop speakers / earbuds!)*.
+5. *(Optional)* Check **Start BrokenMic with Windows**, pair your phone once in Windows Bluetooth Settings (for offline RFCOMM fallback), and sign in to **Tailscale** (for mobile data / 2nd Wi-Fi).
 
 ### Step 2 — Android Phone
 1. Download and install **`BrokenMic-Android-v*.apk`** from the [**Latest Release**](https://github.com/likhonmain/BrokenMic/releases/latest).
