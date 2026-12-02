@@ -1,0 +1,173 @@
+name: Build & Release BrokenMic
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: 'Optional release tag (e.g. v1.0.4) to publish a GitHub Release manually'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    name: Build & Test Windows App (.NET 8)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Restore & Build Solution (Release)
+        run: dotnet build windows/BrokenMic.sln -c Release
+
+      - name: Run Automated Test Suite
+        run: dotnet test windows/BrokenMic.Tests/BrokenMic.Tests.csproj -c Release --no-build --logger "console;verbosity=normal"
+
+      - name: Publish Standalone Single-File BrokenMic.exe (Self-Contained win-x64)
+        run: |
+          dotnet publish windows/BrokenMic.App/BrokenMic.App.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o release-win-standalone
+
+      - name: Publish Slim Portable Package (Framework-Dependent win-x64)
+        run: |
+          dotnet publish windows/BrokenMic.App/BrokenMic.App.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained false `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o release-win-portable
+
+      - name: Stage Windows Release Assets
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Copy-Item "release-win-standalone/BrokenMic.exe" "dist-windows/BrokenMic-Windows-x64-Standalone.exe"
+          Compress-Archive -Path "release-win-portable/*" -DestinationPath "dist-windows/BrokenMic-Windows-x64-Portable.zip" -Force
+          Get-ChildItem dist-windows | Format-Table Name, Length
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: brokenmic-windows
+          path: dist-windows/*
+
+  build-android:
+    name: Build Android APK + Embedded LSPosed Module
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 build-tools;36.0.0'
+
+      - name: Setup Gradle 8.13
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+
+      - name: Build Android Release & Debug APKs
+        working-directory: android
+        run: gradle assembleRelease assembleDebug --no-daemon
+
+      - name: Stage Android Release Assets
+        run: |
+          mkdir -p dist-android
+          cp android/app/build/outputs/apk/release/app-release.apk dist-android/BrokenMic-Android.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist-android/BrokenMic-Android-debug.apk
+          ls -lh dist-android
+
+      - name: Upload Android Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: brokenmic-android
+          path: dist-android/*
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [ build-windows, build-android ]
+    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download Windows Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: brokenmic-windows
+          path: release-assets
+
+      - name: Download Android Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: brokenmic-android
+          path: release-assets
+
+      - name: Rename Versioned Assets & Generate SHA256SUMS
+        shell: bash
+        run: |
+          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}"
+          echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
+          cd release-assets
+          mv BrokenMic-Android.apk "BrokenMic-Android-${TAG}.apk"
+          rm -f BrokenMic-Android-debug.apk
+          sha256sum * > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.RELEASE_TAG }}
+          name: BrokenMic ${{ env.RELEASE_TAG }}
+          generate_release_notes: true
+          body: |
+            ## BrokenMic ${{ env.RELEASE_TAG }}
+
+            Turn any Android phone into a **zero-touch, on-demand wireless microphone** for Windows — without ever breaking your laptop's Wi-Fi or locking out Android apps like Messenger, WhatsApp, or calls.
+
+            ### Downloads
+            - **`BrokenMic-Windows-x64-Standalone.exe`** — Single-file Windows x64 app (no .NET install required — just double-click!).
+            - **`BrokenMic-Windows-x64-Portable.zip`** — Lightweight portable Windows build (requires .NET 8 Desktop Runtime).
+            - **`BrokenMic-Android-${{ env.RELEASE_TAG }}.apk`** — Android 10–16 app + embedded Vector/LSPosed module in a single APK.
+            - **`SHA256SUMS.txt`** — SHA-256 verification checksums.
+
+            ### First-Time Setup
+            1. Launch **BrokenMic** on Windows and click **Install VB-CABLE** (1-click) so Discord/Zoom/Meet/OBS receive virtual mic audio on `CABLE Output`.
+            2. Install **`BrokenMic-Android-${{ env.RELEASE_TAG }}.apk`** on your Android phone.
+            3. *(Root/LSPosed users)* Enable **BrokenMic** in Vector/LSPosed for **System Framework (`android`)** and tap **Apply 1-Tap KernelSU Root Optimizations** inside the app.
+            4. Flip the **1-Click Master Switch** ON (or use the Quick Settings tile) — your phone automatically discovers and connects to your PC!
+          files: |
+            release-assets/BrokenMic-Windows-x64-Standalone.exe
+            release-assets/BrokenMic-Windows-x64-Portable.zip
+            release-assets/BrokenMic-Android-*.apk
+            release-assets/SHA256SUMS.txt

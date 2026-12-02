@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">BrokenMic</string>
+    <string name="xposed_description">BrokenMic system hook: pre-emptive microphone yield for Android apps + Android 14-16 screen-off on-demand capture.</string>
+</resources>

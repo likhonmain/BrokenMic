@@ -1,0 +1,515 @@
+package com.likhon.brokenmic.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.wifi.WifiManager
+import android.os.BatteryManager
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import androidx.core.app.NotificationCompat
+import com.likhon.brokenmic.audio.MicCaptureEngine
+import com.likhon.brokenmic.audio.MicYieldCoordinator
+import com.likhon.brokenmic.ble.BleBeaconScanner
+import com.likhon.brokenmic.data.PrefsManager
+import com.likhon.brokenmic.protocol.BmicPacket
+import com.likhon.brokenmic.protocol.ProtocolConstants
+import com.likhon.brokenmic.transport.TransportKind
+import com.likhon.brokenmic.transport.TransportManager
+import com.likhon.brokenmic.ui.MainActivity
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import org.json.JSONObject
+
+data class PhoneUiState(
+    val masterOn: Boolean = false,
+    val connected: Boolean = false,
+    val transport: TransportKind = TransportKind.NONE,
+    val pcName: String = "",
+    val role: String = "STANDBY",
+    val pcRequestedCapture: Boolean = false,
+    val isLiveStreaming: Boolean = false,
+    val isMuted: Boolean = false,
+    val isYielded: Boolean = false,
+    val yieldedBy: String = "",
+    val hookConfirmedAlive: Boolean = false,
+    val lastYieldReleaseUs: Long = 0L,
+    val rttMs: Double = 0.0,
+    val encodeUs: Long = 0L,
+    val rmsLevel: Float = 0f,
+    val remoteMode: Boolean = false,
+    val statusDetail: String = "BrokenMic is OFF"
+)
+
+class BrokenMicService : Service() {
+
+    companion object {
+        const val ACTION_START_MASTER = "com.likhon.brokenmic.START_MASTER"
+        const val ACTION_STOP_MASTER = "com.likhon.brokenmic.STOP_MASTER"
+        const val ACTION_TOGGLE_MUTE = "com.likhon.brokenmic.TOGGLE_MUTE"
+        const val ACTION_BLE_WAKE = "com.likhon.brokenmic.BLE_WAKE"
+        const val ACTION_REFRESH_SETTINGS = "com.likhon.brokenmic.REFRESH_SETTINGS"
+
+        private const val CHANNEL_ID = "brokenmic_live_channel"
+        private const val NOTIF_ID = 48701
+
+        private val _state = MutableStateFlow(PhoneUiState())
+        val state: StateFlow<PhoneUiState> = _state
+    }
+
+    private lateinit var prefs: PrefsManager
+    private lateinit var captureEngine: MicCaptureEngine
+    private lateinit var yieldCoordinator: MicYieldCoordinator
+    private lateinit var transportManager: TransportManager
+    private lateinit var overlayPill: LiveOverlayPill
+
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    @Volatile private var pcWantsCapture = false
+    @Volatile private var assignedRole = "STANDBY"
+    @Volatile private var pcCaptureReason = ""
+    @Volatile private var phoneMuted = false
+    @Volatile private var lastNotifUpdateMs = 0L
+    @Volatile private var lastStatusPushMs = 0L
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = PrefsManager(this)
+        ensureNotificationChannel()
+
+        overlayPill = LiveOverlayPill(this) {
+            toggleMute()
+        }
+
+        captureEngine = MicCaptureEngine(
+            onEncodedPacket = { pkt, rms, encUs ->
+                transportManager.sendPacket(pkt)
+                val cur = _state.value
+                _state.value = cur.copy(rmsLevel = rms, encodeUs = encUs)
+                if (prefs.showOverlayPill && cur.isLiveStreaming) {
+                    val lbl = if (phoneMuted) "PC Mic MUTED" else "PC Mic LIVE • ${cur.transport.label}"
+                    overlayPill.update(true, lbl, phoneMuted, rms)
+                }
+                val now = System.currentTimeMillis()
+                if (now - lastStatusPushMs > 2500L) {
+                    lastStatusPushMs = now
+                    pushPhoneStatus(encUs)
+                }
+            },
+            onCaptureError = { err ->
+                sendErrorStatus(err)
+                updateState { copy(isLiveStreaming = false, statusDetail = err) }
+                refreshNotification(force = true)
+            }
+        )
+
+        yieldCoordinator = MicYieldCoordinator(
+            context = this,
+            onImmediateRelease = {
+                val us = captureEngine.stopAndReleaseSync()
+                releaseStreamLocks()
+                overlayPill.hide()
+                us
+            },
+            onYieldStateChanged = { yielded, byApp ->
+                updateState {
+                    copy(
+                        isYielded = yielded,
+                        yieldedBy = byApp,
+                        lastYieldReleaseUs = yieldCoordinator.lastYieldReleaseUs
+                    )
+                }
+                applyEffectiveCaptureState()
+                pushPhoneStatus(captureEngine.lastEncodeUs)
+            },
+            onHookConfirmedAlive = {
+                updateState { copy(hookConfirmedAlive = true) }
+            }
+        )
+
+        transportManager = TransportManager(
+            context = this,
+            prefs = prefs,
+            onPacketFromPc = { pkt -> handlePcPacket(pkt) },
+            onConnectionChanged = { connected, transport, pcName, rtt ->
+                if (!connected) {
+                    pcWantsCapture = false
+                    assignedRole = "STANDBY"
+                    applyEffectiveCaptureState()
+                }
+                updateState {
+                    copy(
+                        connected = connected,
+                        transport = transport,
+                        pcName = pcName,
+                        rttMs = rtt,
+                        statusDetail = buildStatusSummary(connected, transport, pcName)
+                    )
+                }
+                refreshNotification(force = false)
+            }
+        )
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            ACTION_STOP_MASTER -> {
+                turnMasterOff()
+                return START_NOT_STICKY
+            }
+            ACTION_TOGGLE_MUTE -> {
+                toggleMute()
+                return START_STICKY
+            }
+            ACTION_BLE_WAKE -> {
+                if (!prefs.masterEnabled) {
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                startStandbyForeground()
+                val lanIp = intent.getStringExtra("lanIp") ?: ""
+                val udpPort = intent.getIntExtra("udpPort", ProtocolConstants.DEFAULT_UDP_PORT)
+                ensureMasterRunning()
+                transportManager.notifyBleBeaconSeen(lanIp, udpPort)
+                return START_STICKY
+            }
+            ACTION_REFRESH_SETTINGS -> {
+                captureEngine.codec = prefs.codec
+                captureEngine.useHardwareNs = prefs.hardwareNoiseSuppressor
+                updateState { copy(remoteMode = prefs.remoteTailscaleMode) }
+                if (!prefs.showOverlayPill) overlayPill.hide()
+                if (prefs.masterEnabled) transportManager.triggerImmediateReconnect()
+                return START_STICKY
+            }
+            else -> {
+                // ACTION_START_MASTER or system restart
+                prefs.masterEnabled = true
+                startStandbyForeground()
+                ensureMasterRunning()
+                return START_STICKY
+            }
+        }
+    }
+
+    private fun ensureMasterRunning() {
+        captureEngine.codec = prefs.codec
+        captureEngine.useHardwareNs = prefs.hardwareNoiseSuppressor
+        yieldCoordinator.start()
+        BleBeaconScanner.startPassiveScan(this)
+        transportManager.start()
+        updateState {
+            copy(
+                masterOn = true,
+                remoteMode = prefs.remoteTailscaleMode,
+                statusDetail = if (connected) statusDetail else "Searching for PC (USB / Wi-Fi / Tailscale / BT)..."
+            )
+        }
+        BrokenMicTileService.requestTileUpdate(this)
+        refreshNotification(force = true)
+    }
+
+    private fun turnMasterOff() {
+        prefs.masterEnabled = false
+        pcWantsCapture = false
+        assignedRole = "STANDBY"
+        captureEngine.stopAndReleaseSync()
+        releaseStreamLocks()
+        overlayPill.hide()
+        BleBeaconScanner.stopPassiveScan(this)
+        transportManager.stop("USER_OFF")
+        yieldCoordinator.stop()
+        _state.value = PhoneUiState(
+            masterOn = false,
+            remoteMode = prefs.remoteTailscaleMode,
+            hookConfirmedAlive = yieldCoordinator.hookAlive,
+            statusDetail = "BrokenMic is OFF"
+        )
+        BrokenMicTileService.requestTileUpdate(this)
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun toggleMute() {
+        phoneMuted = !phoneMuted
+        captureEngine.setMuted(phoneMuted)
+        updateState { copy(isMuted = phoneMuted) }
+        pushPhoneStatus(captureEngine.lastEncodeUs)
+        refreshNotification(force = true)
+    }
+
+    private fun handlePcPacket(pkt: BmicPacket) {
+        when (pkt.type) {
+            ProtocolConstants.TYPE_HELLO_ACK -> {
+                val j = pkt.payloadAsJson() ?: return
+                assignedRole = j.optString("role", "ACTIVE")
+                pcWantsCapture = j.optBoolean("captureActive", false)
+                pcCaptureReason = ""
+                updateState { copy(role = assignedRole, pcRequestedCapture = pcWantsCapture) }
+                applyEffectiveCaptureState()
+                pushPhoneStatus(captureEngine.lastEncodeUs)
+            }
+            ProtocolConstants.TYPE_CMD_CAPTURE -> {
+                val j = pkt.payloadAsJson() ?: return
+                assignedRole = j.optString("role", assignedRole)
+                pcWantsCapture = j.optBoolean("capture", false)
+                pcCaptureReason = j.optString("reason", "")
+                updateState { copy(role = assignedRole, pcRequestedCapture = pcWantsCapture) }
+                applyEffectiveCaptureState()
+                pushPhoneStatus(captureEngine.lastEncodeUs)
+            }
+        }
+    }
+
+    private fun applyEffectiveCaptureState() {
+        val shouldStream = prefs.masterEnabled
+                && transportManager.isConnected
+                && assignedRole.equals("ACTIVE", ignoreCase = true)
+                && pcWantsCapture
+                && !yieldCoordinator.isYielded()
+
+        val wasStreaming = captureEngine.isCapturing
+        if (shouldStream && !wasStreaming) {
+            promoteToMicrophoneForeground()
+            acquireStreamLocks()
+            val ok = captureEngine.start()
+            if (ok) {
+                vibrateSubtle(isStart = true)
+                updateState {
+                    copy(
+                        isLiveStreaming = true,
+                        statusDetail = buildStatusSummary(connected, transport, pcName)
+                    )
+                }
+                if (prefs.showOverlayPill) {
+                    overlayPill.update(true, "PC Mic LIVE • ${transportManager.currentTransport.label}", phoneMuted, 0f)
+                }
+            } else {
+                releaseStreamLocks()
+                demoteToStandbyForeground()
+            }
+            refreshNotification(force = true)
+        } else if (!shouldStream && wasStreaming) {
+            captureEngine.stopAndReleaseSync()
+            releaseStreamLocks()
+            overlayPill.hide()
+            demoteToStandbyForeground()
+            vibrateSubtle(isStart = false)
+            updateState {
+                copy(
+                    isLiveStreaming = false,
+                    rmsLevel = 0f,
+                    statusDetail = buildStatusSummary(connected, transport, pcName)
+                )
+            }
+            refreshNotification(force = true)
+        } else if (!shouldStream) {
+            overlayPill.hide()
+            updateState {
+                copy(
+                    isLiveStreaming = false,
+                    rmsLevel = 0f,
+                    statusDetail = buildStatusSummary(connected, transport, pcName)
+                )
+            }
+            refreshNotification(force = false)
+        }
+    }
+
+    private fun startStandbyForeground() {
+        val notif = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            try {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+            } catch (_: Throwable) {
+                startForeground(NOTIF_ID, notif)
+            }
+        } else {
+            startForeground(NOTIF_ID, notif)
+        }
+    }
+
+    private fun promoteToMicrophoneForeground() {
+        val notif = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            try {
+                startForeground(
+                    NOTIF_ID,
+                    notif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+            } catch (_: Throwable) {
+                try { startForeground(NOTIF_ID, notif) } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun demoteToStandbyForeground() {
+        startStandbyForeground()
+    }
+
+    private fun acquireStreamLocks() {
+        try {
+            if (wakeLock == null) {
+                val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BrokenMic::CaptureWakeLock")
+            }
+            if (wakeLock?.isHeld == false) wakeLock?.acquire(4 * 60 * 60 * 1000L)
+        } catch (_: Throwable) {}
+
+        try {
+            if (wifiLock == null) {
+                val wm = applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager
+                @Suppress("DEPRECATION")
+                val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+                    WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+                wifiLock = wm.createWifiLock(mode, "BrokenMic::LowLatencyWifi")
+            }
+            if (wifiLock?.isHeld == false) wifiLock?.acquire()
+        } catch (_: Throwable) {}
+    }
+
+    private fun releaseStreamLocks() {
+        try { if (wakeLock?.isHeld == true) wakeLock?.release() } catch (_: Throwable) {}
+        try { if (wifiLock?.isHeld == true) wifiLock?.release() } catch (_: Throwable) {}
+    }
+
+    private fun vibrateSubtle(isStart: Boolean) {
+        if (!prefs.hapticFeedback) return
+        try {
+            val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                (getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+            }
+            if (isStart) {
+                vib.vibrate(VibrationEffect.createOneShot(25, 110))
+            } else {
+                vib.vibrate(VibrationEffect.createWaveform(longArrayOf(0, 15, 45, 15), intArrayOf(0, 80, 0, 80), -1))
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun pushPhoneStatus(encodeUs: Long) {
+        val stateName = when {
+            yieldCoordinator.isYielded() -> "YIELDED"
+            phoneMuted -> "MUTED"
+            captureEngine.isCapturing -> "STREAMING"
+            else -> "IDLE"
+        }
+        val bat = try {
+            val bm = getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+            bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        } catch (_: Throwable) { -1 }
+
+        val json = JSONObject()
+            .put("state", stateName)
+            .put("yieldedBy", yieldCoordinator.yieldReason())
+            .put("batteryPct", bat)
+            .put("encodeUs", encodeUs)
+            .put("detail", "")
+        transportManager.sendPacket(BmicPacket.createJson(ProtocolConstants.TYPE_STATUS, json))
+    }
+
+    private fun sendErrorStatus(detail: String) {
+        val json = JSONObject()
+            .put("state", "ERROR")
+            .put("detail", detail)
+        transportManager.sendPacket(BmicPacket.createJson(ProtocolConstants.TYPE_STATUS, json))
+    }
+
+    private fun buildStatusSummary(connected: Boolean, transport: TransportKind, pcName: String): String {
+        val target = pcName.ifBlank { "PC" }
+        return when {
+            !prefs.masterEnabled -> "BrokenMic is OFF"
+            !connected -> "Waiting for PC nearby..."
+            yieldCoordinator.isYielded() -> "Paused — ${yieldCoordinator.yieldReason()} using mic"
+            phoneMuted -> "Muted • Connected to $target (${transport.label})"
+            captureEngine.isCapturing -> {
+                val appPart = if (pcCaptureReason.isNotBlank()) " → $pcCaptureReason" else ""
+                "LIVE • Streaming to $target (${transport.label})$appPart"
+            }
+            !assignedRole.equals("ACTIVE", ignoreCase = true) -> "Standby — Another phone is active on $target"
+            else -> "Standby • $target (${transport.label}) — Phone mic FREE"
+        }
+    }
+
+    private fun ensureNotificationChannel() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val ch = NotificationChannel(CHANNEL_ID, "BrokenMic Live Status", NotificationManager.IMPORTANCE_LOW).apply {
+            description = "Shows whether BrokenMic is in Standby, LIVE streaming, or Paused"
+            setShowBadge(false)
+        }
+        nm.createNotificationChannel(ch)
+    }
+
+    private fun buildNotification(): Notification {
+        val st = _state.value
+        val openIntent = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val muteIntent = PendingIntent.getService(
+            this, 1, Intent(this, BrokenMicService::class.java).setAction(ACTION_TOGGLE_MUTE),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        val offIntent = PendingIntent.getService(
+            this, 2, Intent(this, BrokenMicService::class.java).setAction(ACTION_STOP_MASTER),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val title = when {
+            st.isYielded -> "BrokenMic PAUSED (${st.yieldedBy})"
+            st.isMuted -> "BrokenMic MUTED"
+            st.isLiveStreaming -> "BrokenMic LIVE → ${st.pcName.ifBlank { "PC" }}"
+            st.connected -> "BrokenMic Standby (Mic Free)"
+            else -> "BrokenMic Armed (Waiting for PC)"
+        }
+
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setContentTitle(title)
+            .setContentText(st.statusDetail)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openIntent)
+            .addAction(0, if (phoneMuted) "Unmute" else "Mute", muteIntent)
+            .addAction(0, "Turn Off", offIntent)
+            .build()
+    }
+
+    private fun refreshNotification(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastNotifUpdateMs < 900L) return
+        lastNotifUpdateMs = now
+        try {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            nm.notify(NOTIF_ID, buildNotification())
+        } catch (_: Throwable) {}
+    }
+
+    private fun updateState(transform: PhoneUiState.() -> PhoneUiState) {
+        _state.value = _state.value.transform()
+    }
+
+    override fun onDestroy() {
+        captureEngine.stopAndReleaseSync()
+        releaseStreamLocks()
+        overlayPill.hide()
+        transportManager.stop("SERVICE_DESTROY")
+        yieldCoordinator.stop()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+}

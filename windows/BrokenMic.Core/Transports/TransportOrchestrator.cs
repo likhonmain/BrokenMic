@@ -1,0 +1,824 @@
+using System.Buffers.Binary;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using BrokenMic.Core.Audio;
+using BrokenMic.Core.Config;
+using BrokenMic.Core.Protocol;
+
+namespace BrokenMic.Core.Transports;
+
+/// <summary>
+/// Central BrokenMic PC engine:
+/// - Coordinates UDP (LAN + Tailscale), TCP (USB ADB), Bluetooth RFCOMM, and BLE Proximity Beacon
+/// - Monitors Windows capture sessions (WasapiMicMonitor) for On-Demand mic activation
+/// - Arbitrates multiple phones cleanly (First-Connected Wins + Preferred Primary + 1-Click Switch)
+/// - Seamlessly promotes/switches transports for the same phone (USB > LAN > Tailscale > BT)
+/// - Runs 20 ms precision audio decode/DSP/render pump with stall detection and real RTT metrics
+/// </summary>
+public sealed class TransportOrchestrator : IDisposable
+{
+    private sealed class PeerRecord
+    {
+        public string DeviceId { get; init; } = "";
+        public string DeviceName { get; set; } = "Android Phone";
+        public TransportKind Transport { get; set; }
+        public CodecKind Codec { get; set; } = CodecKind.Opus;
+        public System.Net.IPEndPoint? UdpEndPoint { get; set; }
+        public StreamPeerSession? StreamSession { get; set; }
+        public bool IsYielded { get; set; }
+        public string YieldedBy { get; set; } = "";
+        public bool IsPhoneMuted { get; set; }
+        public int BatteryPct { get; set; } = -1;
+        public long EncodeUs { get; set; }
+        public double RttMs { get; set; }
+        public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
+        public DateTime LastAudioPacketUtc { get; set; } = DateTime.MinValue;
+        public bool LastSentCaptureState { get; set; }
+        public string LastSentRole { get; set; } = "";
+    }
+
+    private readonly object _stateLock = new();
+    private readonly ConcurrentDictionary<string, PeerRecord> _peers = new();
+    private readonly UdpAudioServer _udp = new();
+    private readonly TcpAudioServer _tcp = new();
+    private readonly BluetoothRfcommServer _bt = new();
+    private readonly BleBeaconPublisher _ble = new();
+
+    private CancellationTokenSource? _cts;
+    private Task? _audioPumpTask;
+    private Task? _maintenanceTask;
+    private string? _activeDeviceId;
+    private bool _pcMicRequested;
+    private string _activeWindowsApp = "";
+    private bool _masterEnabled;
+    private bool _pcMuted;
+    private DateTime _captureRequestedSinceUtc = DateTime.MinValue;
+    private bool _stallReported;
+    private string _lastError = "";
+    private int _txSeq;
+
+    public AppConfig Config { get; }
+    public AudioPipeline Pipeline { get; } = new();
+    public WasapiAudioOutput AudioOutput { get; } = new();
+    public WasapiMicMonitor MicMonitor { get; } = new();
+
+    public string CurrentLanIp { get; private set; } = "";
+    public string CurrentTailscaleIp { get; private set; } = "";
+    public string CurrentBtMac { get; private set; } = "";
+
+    public bool MasterEnabled => _masterEnabled;
+    public bool PcMuted => _pcMuted;
+    public bool BleAdvertising => _ble.IsAdvertising;
+    public string BleStatus => _ble.StatusMessage;
+    public bool BtServerRunning => _bt.IsRunning;
+    public string BtStatus => _bt.StatusMessage;
+
+    public event Action<LiveTelemetrySnapshot>? TelemetryUpdated;
+    public event Action<string, string>? AlertRaised; // (title, message)
+
+    public TransportOrchestrator(AppConfig config)
+    {
+        Config = config;
+        _masterEnabled = config.MasterEnabled;
+        ApplyDspConfig();
+
+        _udp.PacketReceived += OnUdpPacket;
+        _udp.BuildDiscoveryReply = BuildDiscoveryReply;
+        _tcp.PacketReceived += OnStreamPacket;
+        _tcp.PeerDisconnected += OnStreamDisconnected;
+        _bt.PacketReceived += OnStreamPacket;
+        _bt.PeerDisconnected += OnStreamDisconnected;
+        MicMonitor.MicUsageChanged += OnWindowsMicUsageChanged;
+    }
+
+    public async Task StartAsync(bool headless = false)
+    {
+        Stop();
+        RefreshNetworkInfo();
+        _cts = new CancellationTokenSource();
+        var ct = _cts.Token;
+
+        _tcp.EnableAutoAdbReverse = Config.EnableUsbAdbBridge;
+        _udp.Start(Config.UdpPort, ProtocolConstants.DefaultDiscoveryPort);
+        _tcp.Start(Config.TcpPort);
+
+        if (Config.EnableBluetoothRfcomm)
+            await _bt.StartAsync().ConfigureAwait(false);
+
+        if (!headless)
+        {
+            AudioOutput.Start(Config.PreferredRenderDeviceId);
+            MicMonitor.GracePeriodMs = Config.OnDemandGraceMs;
+            MicMonitor.Start(Config.PreferredCaptureDeviceId);
+        }
+
+        UpdateBleBeacon();
+
+        _audioPumpTask = Task.Run(() => AudioPumpLoop(ct), ct);
+        _maintenanceTask = Task.Run(() => MaintenanceLoop(ct), ct);
+        EmitTelemetry();
+    }
+
+    public void Stop()
+    {
+        BroadcastGoodbye("PC_SHUTDOWN");
+        try { _cts?.Cancel(); } catch { }
+        try { _audioPumpTask?.Wait(500); } catch { }
+        try { _maintenanceTask?.Wait(500); } catch { }
+
+        _ble.Stop();
+        _bt.Stop();
+        _tcp.Stop();
+        _udp.Stop();
+        MicMonitor.Stop();
+        AudioOutput.Stop();
+
+        _peers.Clear();
+        lock (_stateLock) { _activeDeviceId = null; }
+        _cts?.Dispose();
+        _cts = null;
+    }
+
+    public void SetMasterEnabled(bool enabled)
+    {
+        lock (_stateLock)
+        {
+            if (_masterEnabled == enabled) return;
+            _masterEnabled = enabled;
+            Config.MasterEnabled = enabled;
+            Config.Save();
+        }
+
+        if (!enabled)
+        {
+            BroadcastGoodbye("PC_MASTER_OFF");
+            _ble.Stop();
+            Pipeline.Reset();
+            _peers.Clear();
+            lock (_stateLock) { _activeDeviceId = null; }
+        }
+        else
+        {
+            RefreshNetworkInfo();
+            UpdateBleBeacon();
+        }
+        EmitTelemetry();
+    }
+
+    public void SetPcMuted(bool muted)
+    {
+        _pcMuted = muted;
+        Pipeline.Muted = muted;
+        EmitTelemetry();
+    }
+
+    public void SetCaptureMode(CaptureMode mode)
+    {
+        Config.CaptureMode = mode;
+        Config.Save();
+        SyncCaptureCommandsToPeers(force: true);
+        UpdateBleBeacon();
+        EmitTelemetry();
+    }
+
+    public void ApplyDspConfig()
+    {
+        Pipeline.Dsp.EnableHighPass = Config.EnableHighPassFilter;
+        Pipeline.Dsp.EnableNoiseSuppression = Config.EnableNoiseSuppression;
+        Pipeline.Dsp.EnableNoiseGate = Config.EnableNoiseGate;
+        Pipeline.Dsp.NoiseGateThresholdDb = Config.NoiseGateThresholdDb;
+        Pipeline.Dsp.Gain = Config.InputGain;
+    }
+
+    public void SwitchAudioDevices(string renderId, string captureId)
+    {
+        Config.PreferredRenderDeviceId = renderId;
+        Config.PreferredCaptureDeviceId = captureId;
+        Config.Save();
+        AudioOutput.Start(renderId);
+        MicMonitor.Start(captureId);
+        EmitTelemetry();
+    }
+
+    /// <summary>1-Click switch to a specific connected phone (when multiple phones are online).</summary>
+    public void SwitchActivePhone(string deviceId)
+    {
+        if (!_peers.ContainsKey(deviceId)) return;
+        lock (_stateLock)
+        {
+            _activeDeviceId = deviceId;
+            if (_peers.TryGetValue(deviceId, out var p))
+                Pipeline.SetTransportHint(p.Transport);
+        }
+        Pipeline.Reset();
+        SyncCaptureCommandsToPeers(force: true);
+        EmitTelemetry();
+    }
+
+    public void SetPrimaryPhone(string deviceId)
+    {
+        if (_peers.TryGetValue(deviceId, out var p))
+        {
+            Config.PrimaryPhoneDeviceId = p.DeviceId;
+            Config.PrimaryPhoneName = p.DeviceName;
+            Config.Save();
+            SwitchActivePhone(deviceId);
+        }
+    }
+
+    public void HandlePcSuspend()
+    {
+        BroadcastGoodbye("PC_SLEEP");
+        _ble.Stop();
+        Pipeline.Reset();
+    }
+
+    public void HandlePcResume()
+    {
+        RefreshNetworkInfo();
+        if (_masterEnabled)
+            UpdateBleBeacon();
+    }
+
+    public void RefreshNetworkInfo()
+    {
+        CurrentLanIp = NetworkInfoHelper.GetPrimaryLanIpv4();
+        CurrentTailscaleIp = NetworkInfoHelper.GetTailscaleIpv4();
+        CurrentBtMac = NetworkInfoHelper.GetLocalBluetoothMac();
+    }
+
+    public string BuildPairingPayloadJson()
+    {
+        RefreshNetworkInfo();
+        var info = new DiscoveryReplyPayload
+        {
+            PcId = Config.PcId,
+            PcName = Environment.MachineName,
+            LanIp = CurrentLanIp,
+            TailscaleIp = CurrentTailscaleIp,
+            UdpPort = Config.UdpPort,
+            TcpPort = Config.TcpPort,
+            BtMac = CurrentBtMac,
+            MicNeeded = ShouldCaptureBeActive(),
+            MasterEnabled = _masterEnabled
+        };
+        return System.Text.Json.JsonSerializer.Serialize(info);
+    }
+
+    private DiscoveryReplyPayload BuildDiscoveryReply() => new()
+    {
+        PcId = Config.PcId,
+        PcName = Environment.MachineName,
+        LanIp = CurrentLanIp,
+        TailscaleIp = CurrentTailscaleIp,
+        UdpPort = Config.UdpPort,
+        TcpPort = Config.TcpPort,
+        BtMac = CurrentBtMac,
+        MicNeeded = ShouldCaptureBeActive(),
+        MasterEnabled = _masterEnabled
+    };
+
+    private bool ShouldCaptureBeActive()
+    {
+        if (!_masterEnabled) return false;
+        return Config.CaptureMode == CaptureMode.AlwaysActive || _pcMicRequested;
+    }
+
+    private void OnWindowsMicUsageChanged(bool active, string appName)
+    {
+        lock (_stateLock)
+        {
+            _pcMicRequested = active;
+            _activeWindowsApp = active ? appName : "";
+            _captureRequestedSinceUtc = active ? DateTime.UtcNow : DateTime.MinValue;
+            if (!active) _stallReported = false;
+        }
+        SyncCaptureCommandsToPeers(force: false);
+        UpdateBleBeacon();
+        EmitTelemetry();
+    }
+
+    private void OnUdpPacket(BmicPacket pkt, System.Net.IPEndPoint ep, TransportKind transport)
+    {
+        if (!_masterEnabled) return;
+        HandleIncomingPacket(pkt, transport, ep, null);
+    }
+
+    private void OnStreamPacket(BmicPacket pkt, StreamPeerSession session)
+    {
+        if (!_masterEnabled) return;
+        HandleIncomingPacket(pkt, session.Transport, null, session);
+    }
+
+    private void OnStreamDisconnected(StreamPeerSession session)
+    {
+        var match = _peers.Values.FirstOrDefault(p => p.StreamSession?.SessionKey == session.SessionKey);
+        if (match != null)
+        {
+            RemovePeer(match.DeviceId);
+        }
+    }
+
+    private void HandleIncomingPacket(BmicPacket pkt, TransportKind transport, System.Net.IPEndPoint? udpEp, StreamPeerSession? streamSession)
+    {
+        switch (pkt.Type)
+        {
+            case PacketType.Hello:
+                HandleHello(pkt, transport, udpEp, streamSession);
+                break;
+
+            case PacketType.AudioOpus:
+            case PacketType.AudioPcm:
+            {
+                var peer = FindPeerByEndpoint(udpEp, streamSession);
+                if (peer == null) return;
+                peer.LastSeenUtc = DateTime.UtcNow;
+                peer.LastAudioPacketUtc = DateTime.UtcNow;
+                if (peer.DeviceId == _activeDeviceId)
+                {
+                    _stallReported = false;
+                    _lastError = "";
+                    Pipeline.EnqueueAudioPacket(pkt);
+                }
+                break;
+            }
+
+            case PacketType.Status:
+            {
+                var peer = FindPeerByEndpoint(udpEp, streamSession);
+                var st = pkt.DeserializeJson<PhoneStatusPayload>();
+                if (peer == null || st == null) return;
+                peer.LastSeenUtc = DateTime.UtcNow;
+                peer.BatteryPct = st.BatteryPct;
+                peer.EncodeUs = st.EncodeUs;
+                bool wasYielded = peer.IsYielded;
+                peer.IsYielded = st.State.Equals("YIELDED", StringComparison.OrdinalIgnoreCase);
+                peer.YieldedBy = peer.IsYielded ? st.YieldedBy : "";
+                peer.IsPhoneMuted = st.State.Equals("MUTED", StringComparison.OrdinalIgnoreCase);
+                if (peer.IsYielded && !wasYielded && peer.DeviceId == _activeDeviceId && ShouldCaptureBeActive())
+                {
+                    Pipeline.Meter.DecayToSilence();
+                }
+                if (st.State.Equals("ERROR", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(st.Detail))
+                {
+                    _lastError = st.Detail;
+                    AlertRaised?.Invoke("BrokenMic Phone Error", st.Detail);
+                }
+                EmitTelemetry();
+                break;
+            }
+
+            case PacketType.Ping:
+            {
+                var peer = FindPeerByEndpoint(udpEp, streamSession);
+                if (peer != null) peer.LastSeenUtc = DateTime.UtcNow;
+                var pong = BmicPacket.CreatePong(pkt.Payload, NextSeq());
+                _ = SendRawAsync(pong, udpEp, streamSession);
+                break;
+            }
+
+            case PacketType.Pong:
+            {
+                var peer = FindPeerByEndpoint(udpEp, streamSession);
+                if (peer != null && pkt.Payload.Length >= 8)
+                {
+                    long sentUs = BinaryPrimitives.ReadInt64LittleEndian(pkt.Payload);
+                    long nowUs = Stopwatch.GetTimestamp() * 1_000_000L / Stopwatch.Frequency;
+                    double rttMs = (nowUs - sentUs) / 1000.0;
+                    if (rttMs >= 0 && rttMs < 5000)
+                    {
+                        peer.RttMs = peer.RttMs == 0 ? rttMs : peer.RttMs * 0.7 + rttMs * 0.3;
+                    }
+                    peer.LastSeenUtc = DateTime.UtcNow;
+                }
+                break;
+            }
+
+            case PacketType.Goodbye:
+            {
+                var peer = FindPeerByEndpoint(udpEp, streamSession);
+                if (peer != null) RemovePeer(peer.DeviceId);
+                break;
+            }
+        }
+    }
+
+    private void HandleHello(BmicPacket pkt, TransportKind actualTransport, System.Net.IPEndPoint? udpEp, StreamPeerSession? streamSession)
+    {
+        var hello = pkt.DeserializeJson<HelloPayload>();
+        if (hello == null || string.IsNullOrWhiteSpace(hello.DeviceId)) return;
+
+        var reported = ProtocolConstants.ParseTransport(hello.Transport);
+        var effectiveTransport = actualTransport == TransportKind.Usb ? TransportKind.Usb
+            : actualTransport == TransportKind.Bluetooth ? TransportKind.Bluetooth
+            : actualTransport == TransportKind.Tailscale ? TransportKind.Tailscale
+            : reported;
+
+        var peer = _peers.GetOrAdd(hello.DeviceId, id => new PeerRecord { DeviceId = id });
+        bool upgraded = false;
+
+        lock (_stateLock)
+        {
+            peer.DeviceName = string.IsNullOrWhiteSpace(hello.DeviceName) ? "Android Phone" : hello.DeviceName;
+            peer.Codec = hello.Codec.Equals("PCM16", StringComparison.OrdinalIgnoreCase) ? CodecKind.Pcm16 : CodecKind.Opus;
+            peer.LastSeenUtc = DateTime.UtcNow;
+
+            // Accept same-or-higher priority transport OR replacement of stale transport
+            int oldPrio = ProtocolConstants.TransportPriority(peer.Transport);
+            int newPrio = ProtocolConstants.TransportPriority(effectiveTransport);
+            if (peer.Transport == TransportKind.None || newPrio >= oldPrio ||
+                (DateTime.UtcNow - peer.LastSeenUtc).TotalSeconds > 3)
+            {
+                // Close old stream session if migrating to a new stream or UDP
+                if (peer.StreamSession != null && peer.StreamSession != streamSession)
+                {
+                    try { peer.StreamSession.Dispose(); } catch { }
+                }
+                peer.Transport = effectiveTransport;
+                peer.UdpEndPoint = udpEp;
+                peer.StreamSession = streamSession;
+                upgraded = true;
+            }
+
+            // Multi-Phone Arbitration: First-Connected Wins + Preferred Primary Phone
+            if (_activeDeviceId == null || !_peers.ContainsKey(_activeDeviceId))
+            {
+                _activeDeviceId = peer.DeviceId;
+                Pipeline.SetTransportHint(peer.Transport);
+            }
+            else if (_activeDeviceId != peer.DeviceId &&
+                     !string.IsNullOrWhiteSpace(Config.PrimaryPhoneDeviceId) &&
+                     peer.DeviceId == Config.PrimaryPhoneDeviceId &&
+                     !ShouldCaptureBeActive())
+            {
+                // Silently promote preferred primary phone while idle
+                _activeDeviceId = peer.DeviceId;
+                Pipeline.SetTransportHint(peer.Transport);
+            }
+            else if (_activeDeviceId == peer.DeviceId && upgraded)
+            {
+                Pipeline.SetTransportHint(peer.Transport);
+            }
+        }
+
+        bool isActive = peer.DeviceId == _activeDeviceId;
+        bool wantCapture = isActive && ShouldCaptureBeActive();
+        peer.LastSentRole = isActive ? "ACTIVE" : "STANDBY";
+        peer.LastSentCaptureState = wantCapture;
+
+        var ack = BmicPacket.CreateJson(PacketType.HelloAck, new HelloAckPayload
+        {
+            Accepted = true,
+            Role = peer.LastSentRole,
+            CaptureActive = wantCapture,
+            PcName = Environment.MachineName,
+            PcId = Config.PcId,
+            LanIp = CurrentLanIp,
+            TailscaleIp = CurrentTailscaleIp,
+            UdpPort = Config.UdpPort,
+            TcpPort = Config.TcpPort,
+            BtMac = CurrentBtMac
+        }, NextSeq());
+
+        _ = SendToPeerAsync(peer, ack);
+        SyncCaptureCommandsToPeers(force: false);
+        EmitTelemetry();
+    }
+
+    private PeerRecord? FindPeerByEndpoint(System.Net.IPEndPoint? udpEp, StreamPeerSession? streamSession)
+    {
+        if (streamSession != null)
+            return _peers.Values.FirstOrDefault(p => p.StreamSession?.SessionKey == streamSession.SessionKey);
+        if (udpEp != null)
+            return _peers.Values.FirstOrDefault(p => p.UdpEndPoint != null && p.UdpEndPoint.Equals(udpEp));
+        return null;
+    }
+
+    private void RemovePeer(string deviceId)
+    {
+        if (!_peers.TryRemove(deviceId, out var removed)) return;
+        bool wasActive = false;
+        lock (_stateLock)
+        {
+            if (_activeDeviceId == deviceId)
+            {
+                wasActive = true;
+                // Promote preferred primary if connected, otherwise first remaining peer
+                var next = _peers.Values.FirstOrDefault(p => p.DeviceId == Config.PrimaryPhoneDeviceId)
+                        ?? _peers.Values.FirstOrDefault();
+                _activeDeviceId = next?.DeviceId;
+                if (next != null) Pipeline.SetTransportHint(next.Transport);
+            }
+        }
+
+        if (wasActive)
+        {
+            Pipeline.Reset();
+            SyncCaptureCommandsToPeers(force: true);
+        }
+        EmitTelemetry();
+    }
+
+    private void SyncCaptureCommandsToPeers(bool force)
+    {
+        bool captureWanted = ShouldCaptureBeActive();
+        string reason = Config.CaptureMode == CaptureMode.AlwaysActive
+            ? "Always Active"
+            : _activeWindowsApp;
+
+        foreach (var peer in _peers.Values)
+        {
+            bool isActive = peer.DeviceId == _activeDeviceId;
+            bool shouldStream = isActive && captureWanted;
+            string role = isActive ? "ACTIVE" : "STANDBY";
+
+            if (force || peer.LastSentCaptureState != shouldStream || peer.LastSentRole != role)
+            {
+                peer.LastSentCaptureState = shouldStream;
+                peer.LastSentRole = role;
+                var cmd = BmicPacket.CreateJson(PacketType.CmdCapture, new CmdCapturePayload
+                {
+                    Capture = shouldStream,
+                    Role = role,
+                    Reason = reason
+                }, NextSeq());
+                _ = SendToPeerAsync(peer, cmd);
+            }
+        }
+    }
+
+    private void BroadcastGoodbye(string reason)
+    {
+        var pkt = BmicPacket.CreateJson(PacketType.Goodbye, new GoodbyePayload { Reason = reason }, NextSeq());
+        foreach (var peer in _peers.Values)
+            _ = SendToPeerAsync(peer, pkt);
+    }
+
+    private Task SendToPeerAsync(PeerRecord peer, BmicPacket pkt)
+        => SendRawAsync(pkt, peer.UdpEndPoint, peer.StreamSession);
+
+    private Task SendRawAsync(BmicPacket pkt, System.Net.IPEndPoint? udpEp, StreamPeerSession? streamSession)
+    {
+        if (streamSession != null) return streamSession.SendAsync(pkt);
+        if (udpEp != null) return _udp.SendAsync(pkt, udpEp);
+        return Task.CompletedTask;
+    }
+
+    private void UpdateBleBeacon()
+    {
+        if (!Config.EnableBleBeacon || !_masterEnabled)
+        {
+            _ble.Stop();
+            return;
+        }
+        _ble.StartOrUpdate(
+            Config.PcId,
+            CurrentLanIp,
+            (ushort)Config.UdpPort,
+            pcEnabled: _masterEnabled,
+            micNeeded: ShouldCaptureBeActive(),
+            hasTailscale: !string.IsNullOrWhiteSpace(CurrentTailscaleIp));
+    }
+
+    private async Task AudioPumpLoop(CancellationToken ct)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(ProtocolConstants.FrameMs));
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                if (!await timer.WaitForNextTickAsync(ct).ConfigureAwait(false)) break;
+
+                if (_masterEnabled && ShouldCaptureBeActive() && _activeDeviceId != null)
+                {
+                    var frame = Pipeline.PullNextFrame();
+                    if (frame != null)
+                    {
+                        AudioOutput.WriteMono48kFrame(frame);
+                    }
+                    else
+                    {
+                        Pipeline.Meter.DecayToSilence();
+                        AudioOutput.WriteSilenceFrame();
+                    }
+                }
+                else
+                {
+                    Pipeline.Meter.DecayToSilence();
+                }
+            }
+            catch (OperationCanceledException) { break; }
+            catch { }
+        }
+    }
+
+    private async Task MaintenanceLoop(CancellationToken ct)
+    {
+        int tick = 0;
+        while (!ct.IsCancellationRequested)
+        {
+            try
+            {
+                await Task.Delay(150, ct).ConfigureAwait(false);
+                tick++;
+
+                DateTime now = DateTime.UtcNow;
+
+                // Every ~1s: ping all connected peers for real RTT + expire dead peers (> 6s silence)
+                if (tick % 7 == 0)
+                {
+                    long nowUs = Stopwatch.GetTimestamp() * 1_000_000L / Stopwatch.Frequency;
+                    var ping = BmicPacket.CreatePing(nowUs, NextSeq());
+                    foreach (var peer in _peers.Values.ToList())
+                    {
+                        if ((now - peer.LastSeenUtc).TotalSeconds > 6.5)
+                        {
+                            RemovePeer(peer.DeviceId);
+                        }
+                        else
+                        {
+                            _ = SendToPeerAsync(peer, ping);
+                        }
+                    }
+                }
+
+                // Every ~15s: refresh LAN/Tailscale IP and update BLE beacon if IP changed
+                if (tick % 100 == 0)
+                {
+                    RefreshNetworkInfo();
+                    if (_masterEnabled) UpdateBleBeacon();
+                }
+
+                // Audio stall check: Windows app wants mic, phone is active & not yielded/muted, yet > 2s without audio
+                if (_masterEnabled && ShouldCaptureBeActive())
+                {
+                    if (_activeDeviceId != null && _peers.TryGetValue(_activeDeviceId, out var activePeer))
+                    {
+                        bool expectingAudio = !activePeer.IsYielded && !activePeer.IsPhoneMuted && !_pcMuted;
+                        double sinceReq = (now - _captureRequestedSinceUtc).TotalSeconds;
+                        double sinceAudio = activePeer.LastAudioPacketUtc == DateTime.MinValue
+                            ? sinceReq
+                            : (now - activePeer.LastAudioPacketUtc).TotalSeconds;
+
+                        if (expectingAudio && sinceReq > 2.2 && sinceAudio > 2.0 && !_stallReported)
+                        {
+                            _stallReported = true;
+                            _lastError = $"No audio arriving from {activePeer.DeviceName} — retrying...";
+                            SyncCaptureCommandsToPeers(force: true);
+                            AlertRaised?.Invoke("BrokenMic Audio Stalled", _lastError);
+                        }
+                    }
+                }
+
+                EmitTelemetry();
+            }
+            catch (OperationCanceledException) { break; }
+            catch { }
+        }
+    }
+
+    public LiveTelemetrySnapshot GetSnapshot()
+    {
+        PeerRecord? activePeer = null;
+        string? activeId;
+        bool micReq;
+        string winApp;
+
+        lock (_stateLock)
+        {
+            activeId = _activeDeviceId;
+            micReq = _pcMicRequested;
+            winApp = _activeWindowsApp;
+        }
+
+        if (activeId != null) _peers.TryGetValue(activeId, out activePeer);
+
+        var (rms, peak, dbFs, bars, lastAudioUtc) = Pipeline.Meter.Snapshot();
+        var (jitterMs, decodeMs, lossPct, rxCount, lostCount, bufDepth) = Pipeline.GetStats();
+        bool wantCapture = ShouldCaptureBeActive();
+        bool audioFresh = (DateTime.UtcNow - lastAudioUtc).TotalMilliseconds < 1500;
+        bool stalled = wantCapture && activePeer != null && !activePeer.IsYielded && !activePeer.IsPhoneMuted && !_pcMuted && _stallReported;
+
+        MicIndicatorState state;
+        string statusText;
+        string errorText = "";
+
+        if (!_masterEnabled)
+        {
+            state = MicIndicatorState.MasterOff;
+            statusText = "BrokenMic OFF";
+        }
+        else if (activePeer == null)
+        {
+            if (micReq)
+            {
+                state = MicIndicatorState.Error;
+                statusText = $"No phone connected ({winApp} wants mic)";
+                errorText = "No phone microphone connected!";
+            }
+            else
+            {
+                state = MicIndicatorState.Disconnected;
+                statusText = "Waiting for phone...";
+            }
+        }
+        else if (_pcMuted || activePeer.IsPhoneMuted)
+        {
+            state = MicIndicatorState.Muted;
+            statusText = _pcMuted ? "Muted on PC" : $"Muted on {activePeer.DeviceName}";
+        }
+        else if (activePeer.IsYielded)
+        {
+            state = MicIndicatorState.PausedYielded;
+            string by = string.IsNullOrWhiteSpace(activePeer.YieldedBy) ? "Phone app" : activePeer.YieldedBy;
+            statusText = $"Paused — {by} using phone mic";
+        }
+        else if (stalled)
+        {
+            state = MicIndicatorState.Error;
+            statusText = $"Audio stalled from {activePeer.DeviceName}";
+            errorText = _lastError;
+        }
+        else if (wantCapture)
+        {
+            state = MicIndicatorState.Live;
+            string tName = ProtocolConstants.TransportShortName(activePeer.Transport);
+            string target = string.IsNullOrWhiteSpace(winApp) ? "Always Active" : winApp;
+            statusText = audioFresh
+                ? $"LIVE • {activePeer.DeviceName} ({tName} • {activePeer.RttMs:F0}ms) → {target}"
+                : $"Starting mic on {activePeer.DeviceName}...";
+        }
+        else
+        {
+            state = MicIndicatorState.Standby;
+            string tName = ProtocolConstants.TransportShortName(activePeer.Transport);
+            statusText = $"Standby • {activePeer.DeviceName} ({tName}) — Phone mic free";
+        }
+
+        var phoneList = _peers.Values.Select(p => new ConnectedPhoneInfo
+        {
+            DeviceId = p.DeviceId,
+            DeviceName = p.DeviceName,
+            Transport = p.Transport,
+            Codec = p.Codec,
+            IsActive = p.DeviceId == activeId,
+            IsPrimary = p.DeviceId == Config.PrimaryPhoneDeviceId,
+            IsYielded = p.IsYielded,
+            YieldedBy = p.YieldedBy,
+            IsPhoneMuted = p.IsPhoneMuted,
+            BatteryPct = p.BatteryPct,
+            RttMs = p.RttMs,
+            JitterMs = p.DeviceId == activeId ? jitterMs : 0,
+            PacketLossPct = p.DeviceId == activeId ? lossPct : 0,
+            EncodeUs = p.EncodeUs,
+            LastSeenUtc = p.LastSeenUtc,
+            EndpointLabel = p.StreamSession?.EndpointLabel ?? p.UdpEndPoint?.ToString() ?? ""
+        }).ToList();
+
+        return new LiveTelemetrySnapshot
+        {
+            IndicatorState = state,
+            MasterEnabled = _masterEnabled,
+            PcMuted = _pcMuted,
+            PcMicRequested = wantCapture,
+            ActiveWindowsApp = winApp,
+            ActivePhoneName = activePeer?.DeviceName ?? "",
+            ActivePhoneId = activePeer?.DeviceId ?? "",
+            ActiveTransport = activePeer?.Transport ?? TransportKind.None,
+            ActiveCodec = activePeer?.Codec ?? CodecKind.Opus,
+            RttMs = activePeer?.RttMs ?? 0,
+            JitterMs = jitterMs,
+            PacketLossPct = lossPct,
+            DecodeMs = decodeMs,
+            PhoneEncodeUs = activePeer?.EncodeUs ?? 0,
+            RmsLevel = rms,
+            PeakLevel = peak,
+            DbFs = dbFs,
+            SpectrumBars = bars,
+            StatusText = statusText,
+            ErrorText = errorText,
+            AudioStalled = stalled,
+            BleAdvertising = _ble.IsAdvertising,
+            BtServerRunning = _bt.IsRunning,
+            JitterBufferDepthFrames = bufDepth,
+            PacketsReceived = rxCount,
+            PacketsLost = lostCount,
+            ConnectedPhones = phoneList
+        };
+    }
+
+    private void EmitTelemetry() => TelemetryUpdated?.Invoke(GetSnapshot());
+    private ushort NextSeq() => unchecked((ushort)Interlocked.Increment(ref _txSeq));
+
+    public void Dispose()
+    {
+        Stop();
+        Pipeline.Dispose();
+        AudioOutput.Dispose();
+        MicMonitor.Dispose();
+        _ble.Dispose();
+        _bt.Dispose();
+        _tcp.Dispose();
+        _udp.Dispose();
+    }
+}

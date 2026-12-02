@@ -1,0 +1,17 @@
+# Build outputs
+windows/**/bin/
+windows/**/obj/
+windows/.nupkg-cache/
+windows/NuGet.Config
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+
+# IDE / OS
+.vs/
+.idea/
+*.user
+*.suo
+*.log
+Thumbs.db

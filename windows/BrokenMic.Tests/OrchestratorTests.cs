@@ -1,0 +1,180 @@
+using System.Diagnostics;
+using System.Net;
+using System.Net.Sockets;
+using System.Text;
+using System.Text.Json;
+using BrokenMic.Core.Audio;
+using BrokenMic.Core.Config;
+using BrokenMic.Core.Protocol;
+using BrokenMic.Core.Transports;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace BrokenMic.Tests;
+
+public class OrchestratorTests
+{
+    private readonly ITestOutputHelper _out;
+    public OrchestratorTests(ITestOutputHelper output) => _out = output;
+
+    [Fact]
+    public async Task MultiPhoneArbitration_FirstWins_OneClickSwitch_AndMasterOff()
+    {
+        var cfg = new AppConfig
+        {
+            MasterEnabled = true,
+            CaptureMode = CaptureMode.AlwaysActive,
+            UdpPort = 49120,
+            TcpPort = 49121,
+            EnableBleBeacon = false,
+            EnableBluetoothRfcomm = false,
+            EnableUsbAdbBridge = false
+        };
+
+        using var orch = new TransportOrchestrator(cfg);
+        await orch.StartAsync(headless: true);
+
+        using var phoneA = new UdpClient(0);
+        using var phoneB = new UdpClient(0);
+        var serverEp = new IPEndPoint(IPAddress.Loopback, cfg.UdpPort);
+
+        // Phone A connects first -> should become ACTIVE
+        var helloA = BmicPacket.CreateJson(PacketType.Hello, new HelloPayload
+        {
+            DeviceId = "phone-a",
+            DeviceName = "OnePlus 15",
+            Transport = "LAN",
+            Codec = "PCM16"
+        }, seq: 1).Serialize();
+        await phoneA.SendAsync(helloA, helloA.Length, serverEp);
+        var ackARaw = await ReceiveWithTimeoutAsync(phoneA, 2000);
+        Assert.True(BmicPacket.TryParse(ackARaw, out var ackA));
+        var ackAJson = ackA!.DeserializeJson<HelloAckPayload>();
+        Assert.NotNull(ackAJson);
+        Assert.Equal("ACTIVE", ackAJson!.Role);
+        Assert.True(ackAJson.CaptureActive);
+
+        // Phone B connects second -> should park in STANDBY (First-Connected Wins!)
+        var helloB = BmicPacket.CreateJson(PacketType.Hello, new HelloPayload
+        {
+            DeviceId = "phone-b",
+            DeviceName = "POCO X3 Pro",
+            Transport = "LAN",
+            Codec = "PCM16"
+        }, seq: 1).Serialize();
+        await phoneB.SendAsync(helloB, helloB.Length, serverEp);
+        var ackBRaw = await ReceiveWithTimeoutAsync(phoneB, 2000);
+        Assert.True(BmicPacket.TryParse(ackBRaw, out var ackB));
+        var ackBJson = ackB!.DeserializeJson<HelloAckPayload>();
+        Assert.NotNull(ackBJson);
+        Assert.Equal("STANDBY", ackBJson!.Role);
+        Assert.False(ackBJson.CaptureActive);
+
+        // 1-Click switch to Phone B on PC -> Phone A receives capture=false, Phone B receives capture=true
+        orch.SwitchActivePhone("phone-b");
+        var snapSwitched = orch.GetSnapshot();
+        Assert.Equal("phone-b", snapSwitched.ActivePhoneId);
+        Assert.Equal(2, snapSwitched.ConnectedPhones.Count);
+
+        // Seamless transport promotion: Phone B upgrades from LAN UDP to USB TCP
+        using var usbTcp = new TcpClient();
+        await usbTcp.ConnectAsync(IPAddress.Loopback, cfg.TcpPort);
+        var usbStream = usbTcp.GetStream();
+        var helloBUsb = BmicPacket.CreateJson(PacketType.Hello, new HelloPayload
+        {
+            DeviceId = "phone-b",
+            DeviceName = "POCO X3 Pro",
+            Transport = "USB",
+            Codec = "OPUS"
+        }, seq: 2).Serialize();
+        await usbStream.WriteAsync(helloBUsb);
+        await usbStream.FlushAsync();
+
+        var usbAck = await BmicPacket.ReadFromStreamAsync(usbStream, CancellationToken.None);
+        Assert.NotNull(usbAck);
+        Assert.Equal(PacketType.HelloAck, usbAck!.Type);
+        await Task.Delay(50);
+
+        var snapUpgraded = orch.GetSnapshot();
+        Assert.Equal("phone-b", snapUpgraded.ActivePhoneId);
+        Assert.Equal(TransportKind.Usb, snapUpgraded.ActiveTransport);
+
+        // Real Ping/Pong RTT measurement over loopback
+        long t0Us = Stopwatch.GetTimestamp() * 1_000_000L / Stopwatch.Frequency;
+        await usbStream.WriteAsync(BmicPacket.CreatePing(t0Us, 3).Serialize());
+        var pong = await BmicPacket.ReadFromStreamAsync(usbStream, CancellationToken.None);
+        Assert.NotNull(pong);
+        Assert.Equal(PacketType.Pong, pong!.Type);
+        double measuredRttMs = ((Stopwatch.GetTimestamp() * 1_000_000L / Stopwatch.Frequency) - t0Us) / 1000.0;
+        _out.WriteLine($"Measured loopback TCP RTT: {measuredRttMs:F3} ms");
+        Assert.True(measuredRttMs < 50.0);
+
+        // 1-Click Master OFF -> drops peers and transitions cleanly to MasterOff
+        orch.SetMasterEnabled(false);
+        var snapOff = orch.GetSnapshot();
+        Assert.Equal(MicIndicatorState.MasterOff, snapOff.IndicatorState);
+        Assert.Empty(snapOff.ConnectedPhones);
+    }
+
+    [Fact]
+    public async Task WasapiMicMonitor_DetectsRealWindowsCaptureSessionOnDemand()
+    {
+        var captures = VirtualCableHelper.ListEndpoints(DataFlow.Capture);
+        if (captures.Count == 0)
+        {
+            _out.WriteLine("Skipping WASAPI capture session test: no active Windows capture endpoint.");
+            return;
+        }
+
+        var target = captures[0];
+        using var monitor = new WasapiMicMonitor
+        {
+            GracePeriodMs = 250,
+            IncludeSelfProcessForTesting = true
+        };
+
+        var activeTcs = new TaskCompletionSource<(bool active, string app, double detectMs)>();
+        var inactiveTcs = new TaskCompletionSource<bool>();
+        long startTick = 0;
+
+        monitor.MicUsageChanged += (active, app) =>
+        {
+            if (active && !activeTcs.Task.IsCompleted)
+            {
+                double ms = startTick > 0 ? (Stopwatch.GetTimestamp() - startTick) * 1000.0 / Stopwatch.Frequency : 0;
+                activeTcs.TrySetResult((true, app, ms));
+            }
+            else if (!active && activeTcs.Task.IsCompleted)
+            {
+                inactiveTcs.TrySetResult(true);
+            }
+        };
+
+        monitor.Start(target.Id);
+        await Task.Delay(250);
+
+        using var en = new MMDeviceEnumerator();
+        using var capDev = en.GetDevice(target.Id);
+        using var cap = new WasapiCapture(capDev);
+        startTick = Stopwatch.GetTimestamp();
+        cap.StartRecording();
+
+        var detected = await activeTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        _out.WriteLine($"Real WASAPI On-Demand detected '{detected.app}' on '{target.FriendlyName}' in {detected.detectMs:F1} ms");
+        Assert.True(detected.active);
+        Assert.False(string.IsNullOrWhiteSpace(detected.app));
+
+        cap.StopRecording();
+        bool returnedIdle = await inactiveTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.True(returnedIdle);
+    }
+
+    private static async Task<byte[]> ReceiveWithTimeoutAsync(UdpClient udp, int timeoutMs)
+    {
+        using var cts = new CancellationTokenSource(timeoutMs);
+        var res = await udp.ReceiveAsync(cts.Token);
+        return res.Buffer;
+    }
+}

@@ -1,0 +1,55 @@
+package com.likhon.brokenmic.service
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.service.quicksettings.Tile
+import android.service.quicksettings.TileService
+import com.likhon.brokenmic.data.PrefsManager
+
+/** Quick Settings Tile #1: 1-Tap Master ON/OFF for BrokenMic on any phone. */
+class BrokenMicTileService : TileService() {
+
+    companion object {
+        fun requestTileUpdate(context: Context) {
+            try {
+                requestListeningState(context, ComponentName(context, BrokenMicTileService::class.java))
+            } catch (_: Throwable) {}
+        }
+    }
+
+    override fun onStartListening() {
+        super.onStartListening()
+        syncTile()
+    }
+
+    override fun onClick() {
+        super.onClick()
+        val prefs = PrefsManager(this)
+        val turnOn = !prefs.masterEnabled
+        prefs.masterEnabled = turnOn
+
+        val intent = Intent(this, BrokenMicService::class.java).apply {
+            action = if (turnOn) BrokenMicService.ACTION_START_MASTER else BrokenMicService.ACTION_STOP_MASTER
+        }
+        try {
+            if (turnOn) startForegroundService(intent) else startService(intent)
+        } catch (_: Throwable) {}
+        syncTile()
+    }
+
+    private fun syncTile() {
+        val tile = qsTile ?: return
+        val prefs = PrefsManager(this)
+        val liveState = BrokenMicService.state.value
+        tile.state = if (prefs.masterEnabled) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+        tile.label = "BrokenMic"
+        tile.subtitle = when {
+            !prefs.masterEnabled -> "Off"
+            liveState.isLiveStreaming -> "LIVE (${liveState.transport.label})"
+            liveState.connected -> "Standby"
+            else -> "Armed"
+        }
+        tile.updateTile()
+    }
+}
