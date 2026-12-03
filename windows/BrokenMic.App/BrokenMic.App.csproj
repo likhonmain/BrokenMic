@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\BrokenMic.ico" />
+    <Resource Include="Assets\Fonts\*.ttf" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\BrokenMic.Core\BrokenMic.Core.csproj" />

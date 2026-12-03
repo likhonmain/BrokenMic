@@ -345,6 +345,13 @@ public class OrchestratorTests
         _out.WriteLine($"TCP hardware wake packet verified: '{line}'");
     }
 
+    [Fact]
+    public void AppConfig_DefaultsStartWithWindowsEnabled()
+    {
+        var cfg = new AppConfig();
+        Assert.True(cfg.StartWithWindows);
+    }
+
     private static async Task<byte[]> ReceiveWithTimeoutAsync(UdpClient udp, int timeoutMs)
     {
         using var cts = new CancellationTokenSource(timeoutMs);

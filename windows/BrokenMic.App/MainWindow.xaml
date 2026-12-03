@@ -16,20 +16,29 @@
         ShowInTaskbar="False"
         Closing="Window_Closing">
 
-    <!-- Floating Warm Obsidian Frosted Glass Frame (Zero Native Titlebar, Crisp 20px Corners & Soft Depth Shadow) -->
-    <Border Margin="14" CornerRadius="20" Background="#EB181715"
+    <!-- Floating Liquid Obsidian + Neon Bio-Lime Glass Frame (Synced with Android v1.4) -->
+    <Border Margin="14" CornerRadius="20" Background="#EE070D11"
             BorderBrush="{StaticResource BrushSpecularBorder}" BorderThickness="1">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="24" ShadowDepth="6" Opacity="0.65" Color="#000000"/>
+            <DropShadowEffect BlurRadius="26" ShadowDepth="6" Opacity="0.68" Color="#000000"/>
         </Border.Effect>
         <Grid ClipToBounds="True">
-            <!-- Soft Diffused Terracotta Overhead Ambient Spotlight -->
-            <Border VerticalAlignment="Top" Height="250" CornerRadius="20,20,0,0" IsHitTestVisible="False">
+            <!-- Soft Diffused Neon Bio-Lime Overhead Ambient Spotlight -->
+            <Border VerticalAlignment="Top" Height="260" CornerRadius="20,20,0,0" IsHitTestVisible="False">
                 <Border.Background>
-                    <RadialGradientBrush Center="0.5,0.0" GradientOrigin="0.5,0.0" RadiusX="0.72" RadiusY="0.92">
-                        <GradientStop Color="#38D97757" Offset="0.0"/>
-                        <GradientStop Color="#14D97757" Offset="0.45"/>
-                        <GradientStop Color="#00D97757" Offset="1.0"/>
+                    <RadialGradientBrush Center="0.82,0.0" GradientOrigin="0.82,0.0" RadiusX="0.85" RadiusY="0.95">
+                        <GradientStop Color="#2EA3FF3C" Offset="0.0"/>
+                        <GradientStop Color="#142DD4BF" Offset="0.48"/>
+                        <GradientStop Color="#00070D11" Offset="1.0"/>
+                    </RadialGradientBrush>
+                </Border.Background>
+            </Border>
+            <!-- Soft Cool Bio-Teal Bottom-Left Ambient Glow -->
+            <Border VerticalAlignment="Bottom" Height="220" CornerRadius="0,0,20,20" IsHitTestVisible="False">
+                <Border.Background>
+                    <RadialGradientBrush Center="0.12,1.0" GradientOrigin="0.12,1.0" RadiusX="0.72" RadiusY="0.90">
+                        <GradientStop Color="#1C2DD4BF" Offset="0.0"/>
+                        <GradientStop Color="#00070D11" Offset="1.0"/>
                     </RadialGradientBrush>
                 </Border.Background>
             </Border>
@@ -60,19 +69,19 @@
                             <Viewbox Width="15" Height="15">
                                 <Canvas Width="24" Height="24">
                                     <Rectangle Canvas.Left="9" Canvas.Top="2" Width="6" Height="12" RadiusX="3" RadiusY="3"
-                                               Fill="#45D97757" Stroke="#D97757" StrokeThickness="2.1"/>
+                                               Fill="#45A3FF3C" Stroke="#A3FF3C" StrokeThickness="2.1"/>
                                     <Path Data="M5,10 V12 A7,7 0 0,0 19,12 V10 M12,19 V22 M8.5,22 H15.5"
-                                          Stroke="#D97757" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                          Stroke="#A3FF3C" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                 </Canvas>
                             </Viewbox>
                         </Border>
                         <TextBlock Text="BrokenMic" FontFamily="{StaticResource FontDisplay}"
-                                   FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"
+                                   FontSize="15.5" FontWeight="SemiBold" Foreground="{StaticResource BrushTextPrimary}"
                                    VerticalAlignment="Center" Margin="10,0,0,0"/>
                         <Border Background="{StaticResource BrushWellRecessed}"
                                 BorderBrush="{StaticResource BrushHairline}" BorderThickness="1"
                                 CornerRadius="9" Padding="8,2" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="v1.3" FontFamily="{StaticResource FontMono}" FontSize="10"
+                            <TextBlock Text="v1.4" FontFamily="{StaticResource FontMono}" FontSize="10"
                                        Foreground="{StaticResource BrushTextSecondary}"/>
                         </Border>
                     </StackPanel>
@@ -136,7 +145,7 @@
                                            Text="Install VB-CABLE once so Windows apps see 'Broken Mic' as an input."/>
                             </StackPanel>
                             <Button x:Name="InstallVbCableBtn" Grid.Column="1" Style="{StaticResource PebblePrimaryBtn}"
-                                    Background="#DC2626" Content="Install" Padding="14,6" Click="InstallVbCableBtn_Click"/>
+                                    Background="#DC2626" Foreground="#FFFFFF" Content="Install" Padding="14,6" Click="InstallVbCableBtn_Click"/>
                         </Grid>
                     </Border>
 
@@ -346,14 +355,14 @@
                                 </Grid.ColumnDefinitions>
 
                                 <Border x:Name="InputBadgeIcon" Grid.Column="0" Width="36" Height="36" CornerRadius="11"
-                                        Background="{StaticResource BrushSageSoft}" BorderBrush="{StaticResource BrushSageBorder}"
+                                        Background="{StaticResource BrushBrandSoft}" BorderBrush="{StaticResource BrushBrandBorder}"
                                         BorderThickness="1" VerticalAlignment="Center" Margin="0,0,12,0">
                                     <Viewbox Width="16" Height="16">
                                         <Canvas Width="24" Height="24">
                                             <Rectangle Canvas.Left="9" Canvas.Top="2" Width="6" Height="11" RadiusX="3" RadiusY="3"
-                                                       Stroke="#34D399" StrokeThickness="2.1"/>
+                                                       Stroke="#A3FF3C" StrokeThickness="2.1"/>
                                             <Path Data="M5,10 V11 A7,7 0 0,0 19,11 V10 M12,18 V22"
-                                                  Stroke="#34D399" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                                                  Stroke="#A3FF3C" StrokeThickness="2.1" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                         </Canvas>
                                     </Viewbox>
                                 </Border>
@@ -485,8 +494,8 @@
                                     <ColumnDefinition Width="*"/>
                                 </Grid.ColumnDefinitions>
 
-                                <!-- Warm Linen QR Card (Anti-Glare, Never Blinding White) -->
-                                <Border Grid.Column="0" Background="#F6F2EC" CornerRadius="11" Padding="6"
+                                <!-- Mint-Tinted Anti-Glare QR Card -->
+                                <Border Grid.Column="0" Background="#EFFBF5" CornerRadius="11" Padding="6"
                                         VerticalAlignment="Center" Margin="0,0,14,0">
                                     <Image x:Name="QrImage" Width="88" Height="88" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
                                 </Border>

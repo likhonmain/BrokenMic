@@ -36,13 +36,14 @@ public partial class MainWindow : Window
     private Storyboard? _pulseStoryboard;
     private MicIndicatorState _lastIndicatorState = MicIndicatorState.Disconnected;
 
-    private static readonly WpfBrush BrandBrush = new SolidColorBrush(WpfColor.FromRgb(217, 119, 87));
-    private static readonly WpfBrush SageBrush = new SolidColorBrush(WpfColor.FromRgb(52, 211, 153));
+    private static readonly WpfBrush BrandBrush = new SolidColorBrush(WpfColor.FromRgb(163, 255, 60));   // Neon Bio-Lime (#A3FF3C)
+    private static readonly WpfBrush SageBrush = new SolidColorBrush(WpfColor.FromRgb(45, 212, 191));    // Bio-Teal (#2DD4BF)
+    private static readonly WpfBrush OnBrandBrush = new SolidColorBrush(WpfColor.FromRgb(7, 18, 4));     // Deep Dark Ink on Lime
     private static readonly WpfBrush AmberBrush = new SolidColorBrush(WpfColor.FromRgb(245, 158, 11));
     private static readonly WpfBrush CrimsonBrush = new SolidColorBrush(WpfColor.FromRgb(239, 68, 68));
-    private static readonly WpfBrush MutedBrush = new SolidColorBrush(WpfColor.FromRgb(122, 117, 110));
-    private static readonly WpfBrush IdleBarBrush = new SolidColorBrush(WpfColor.FromArgb(42, 250, 248, 245));
-    private static readonly WpfBrush OffPowerBg = new SolidColorBrush(WpfColor.FromArgb(24, 250, 248, 245));
+    private static readonly WpfBrush MutedBrush = new SolidColorBrush(WpfColor.FromRgb(106, 132, 127));
+    private static readonly WpfBrush IdleBarBrush = new SolidColorBrush(WpfColor.FromArgb(40, 232, 255, 246));
+    private static readonly WpfBrush OffPowerBg = new SolidColorBrush(WpfColor.FromArgb(22, 232, 255, 246));
 
     public MainWindow(
         TransportOrchestrator orchestrator,
@@ -280,8 +281,8 @@ public partial class MainWindow : Window
         if (snap.MasterEnabled)
         {
             MasterPowerLabel.Text = "ON";
-            MasterPowerBtn.Background = BrandBrush;
-            MasterPowerBtn.Foreground = System.Windows.Media.Brushes.White;
+            MasterPowerBtn.Background = (WpfBrush)FindResource("BrushBrandGradient");
+            MasterPowerBtn.Foreground = OnBrandBrush;
         }
         else
         {
@@ -294,7 +295,7 @@ public partial class MainWindow : Window
         MuteToggleLabel.Text = snap.PcMuted ? "Unmute" : "Mute";
         MuteToggleBtn.Background = snap.PcMuted
             ? (WpfBrush)FindResource("BrushAmberSoft")
-            : new SolidColorBrush(WpfColor.FromArgb(20, 250, 248, 245));
+            : new SolidColorBrush(WpfColor.FromArgb(18, 232, 255, 246));
         MuteToggleBtn.BorderBrush = snap.PcMuted
             ? AmberBrush
             : (WpfBrush)FindResource("BrushSpecularBorder");
@@ -302,8 +303,8 @@ public partial class MainWindow : Window
         // Status Beacon, Pulse & Badge
         WpfBrush dotBrush = snap.IndicatorState switch
         {
-            MicIndicatorState.Live => SageBrush,
-            MicIndicatorState.Standby => BrandBrush,
+            MicIndicatorState.Live => BrandBrush,
+            MicIndicatorState.Standby => SageBrush,
             MicIndicatorState.PausedYielded or MicIndicatorState.Muted => AmberBrush,
             MicIndicatorState.Error => CrimsonBrush,
             _ => MutedBrush
@@ -431,13 +432,13 @@ public partial class MainWindow : Window
                 Width = 30,
                 Height = 30,
                 CornerRadius = new CornerRadius(9),
-                Background = phone.IsActive ? BrandBrush : new SolidColorBrush(WpfColor.FromArgb(20, 250, 248, 245)),
+                Background = phone.IsActive ? BrandBrush : new SolidColorBrush(WpfColor.FromArgb(20, 232, 255, 246)),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 10, 0),
                 Child = new TextBlock
                 {
                     Text = phone.IsActive ? "●" : "○",
-                    Foreground = phone.IsActive ? System.Windows.Media.Brushes.White : MutedBrush,
+                    Foreground = phone.IsActive ? OnBrandBrush : MutedBrush,
                     FontSize = 11,
                     HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
                     VerticalAlignment = VerticalAlignment.Center
@@ -587,8 +588,8 @@ public partial class MainWindow : Window
             using var gen = new QRCodeGenerator();
             using var data = gen.CreateQrCode(json, QRCodeGenerator.ECCLevel.M);
             using var png = new PngByteQRCode(data);
-            // Warm obsidian modules on warm linen background (#1E1C1A on #F6F2EC)
-            byte[] bytes = png.GetGraphic(8, [0x1E, 0x1C, 0x1A, 0xFF], [0xF6, 0xF2, 0xEC, 0xFF], drawQuietZones: false);
+            // Deep obsidian modules on soft mint-white background (#070D11 on #EFFBF5)
+            byte[] bytes = png.GetGraphic(8, [0x07, 0x0D, 0x11, 0xFF], [0xEF, 0xFB, 0xF5, 0xFF], drawQuietZones: false);
             var img = new BitmapImage();
             using (var ms = new MemoryStream(bytes))
             {
@@ -663,6 +664,7 @@ public partial class MainWindow : Window
         _orchestrator.Config.EnableFloatingHud = HudEnabledCheck.IsChecked == true;
         _orchestrator.Config.DockNearTray = DockNearTrayCheck.IsChecked == true;
         _orchestrator.Config.StartWithWindows = StartWithWinCheck.IsChecked == true;
+        _orchestrator.Config.AutoStartInitialized = true;
         _orchestrator.Config.Save();
         NativeMethods.SetStartWithWindows(_orchestrator.Config.StartWithWindows);
         PositionWindowForDisplay();

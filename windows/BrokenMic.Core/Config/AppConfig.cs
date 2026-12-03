@@ -28,7 +28,8 @@ public sealed class AppConfig
     public bool EnableLanDiscovery { get; set; } = true;
     public bool EnableFloatingHud { get; set; } = true;
     public bool DockNearTray { get; set; } = true;
-    public bool StartWithWindows { get; set; } = false;
+    public bool StartWithWindows { get; set; } = true;
+    public bool AutoStartInitialized { get; set; } = false;
     public bool StartMinimizedToTray { get; set; } = false;
     public double HudLeft { get; set; } = double.NaN;
     public double HudTop { get; set; } = double.NaN;
@@ -48,15 +49,32 @@ public sealed class AppConfig
                 var cfg = JsonSerializer.Deserialize<AppConfig>(json);
                 if (cfg != null)
                 {
+                    bool changed = false;
                     if (string.IsNullOrWhiteSpace(cfg.PcId))
+                    {
                         cfg.PcId = Guid.NewGuid().ToString("N")[..12];
+                        changed = true;
+                    }
+                    // Migrate pre-v1.4 configs once so StartWithWindows defaults ON automatically,
+                    // while still respecting any manual opt-out afterward.
+                    if (!cfg.AutoStartInitialized)
+                    {
+                        cfg.StartWithWindows = true;
+                        cfg.AutoStartInitialized = true;
+                        changed = true;
+                    }
+                    if (changed) cfg.Save();
                     return cfg;
                 }
             }
         }
         catch { }
 
-        var fresh = new AppConfig();
+        var fresh = new AppConfig
+        {
+            StartWithWindows = true,
+            AutoStartInitialized = true
+        };
         fresh.Save();
         return fresh;
     }

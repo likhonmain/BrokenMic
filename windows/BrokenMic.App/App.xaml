@@ -5,34 +5,40 @@
     <Application.Resources>
         <ResourceDictionary>
             <!-- ========================================================================= -->
-            <!--  CLAUDE WARM OBSIDIAN + WINDOWS 11 FROSTED GLASS DESIGN TOKENS            -->
+            <!--  LIQUID OBSIDIAN + NEON BIO-LIME DESIGN TOKENS (SYNCED WITH ANDROID)      -->
             <!-- ========================================================================= -->
-            <FontFamily x:Key="FontDisplay">Segoe UI Variable Display, Segoe UI</FontFamily>
-            <FontFamily x:Key="FontSans">Segoe UI Variable Text, Segoe UI</FontFamily>
-            <FontFamily x:Key="FontMono">Cascadia Mono, Consolas</FontFamily>
+            <FontFamily x:Key="FontDisplay">pack://application:,,,/Assets/Fonts/#Plus Jakarta Sans, Segoe UI Variable Display, Segoe UI</FontFamily>
+            <FontFamily x:Key="FontSans">pack://application:,,,/Assets/Fonts/#Plus Jakarta Sans, Segoe UI Variable Text, Segoe UI</FontFamily>
+            <FontFamily x:Key="FontMono">pack://application:,,,/Assets/Fonts/#JetBrains Mono, Cascadia Mono, Consolas</FontFamily>
 
-            <Color x:Key="ColBrandTerracotta">#D97757</Color>
-            <Color x:Key="ColSageLive">#34D399</Color>
+            <Color x:Key="ColBrandLime">#A3FF3C</Color>
+            <Color x:Key="ColTealSecondary">#2DD4BF</Color>
             <Color x:Key="ColAmberWarn">#F59E0B</Color>
             <Color x:Key="ColCrimsonErr">#EF4444</Color>
 
-            <!-- Translucent warm obsidian veils (let real Windows 11 Acrylic blur breathe through) -->
-            <SolidColorBrush x:Key="BrushCanvasVeil" Color="#BF171614"/>
-            <SolidColorBrush x:Key="BrushCardGlass" Color="#AD23211E"/>
-            <SolidColorBrush x:Key="BrushWellRecessed" Color="#AD131210"/>
-            <SolidColorBrush x:Key="BrushSegmentBg" Color="#A812110F"/>
+            <!-- Translucent deep obsidian-slate glass veils (zero yellow/brown cast) -->
+            <SolidColorBrush x:Key="BrushCanvasVeil" Color="#E8070D11"/>
+            <SolidColorBrush x:Key="BrushCardGlass" Color="#B80E181F"/>
+            <SolidColorBrush x:Key="BrushWellRecessed" Color="#BE070E13"/>
+            <SolidColorBrush x:Key="BrushSegmentBg" Color="#C8060C10"/>
 
-            <SolidColorBrush x:Key="BrushTextPrimary" Color="#FAF8F5"/>
-            <SolidColorBrush x:Key="BrushTextSecondary" Color="#ACA79F"/>
-            <SolidColorBrush x:Key="BrushTextMuted" Color="#7A756E"/>
+            <SolidColorBrush x:Key="BrushTextPrimary" Color="#F2FBF7"/>
+            <SolidColorBrush x:Key="BrushTextSecondary" Color="#93ACA6"/>
+            <SolidColorBrush x:Key="BrushTextMuted" Color="#617873"/>
+            <SolidColorBrush x:Key="BrushOnBrand" Color="#071204"/>
 
-            <SolidColorBrush x:Key="BrushBrand" Color="#D97757"/>
-            <SolidColorBrush x:Key="BrushBrandSoft" Color="#26D97757"/>
-            <SolidColorBrush x:Key="BrushBrandBorder" Color="#6CD97757"/>
+            <SolidColorBrush x:Key="BrushBrand" Color="#A3FF3C"/>
+            <SolidColorBrush x:Key="BrushBrandSoft" Color="#22A3FF3C"/>
+            <SolidColorBrush x:Key="BrushBrandBorder" Color="#5CA3FF3C"/>
 
-            <SolidColorBrush x:Key="BrushSage" Color="#34D399"/>
-            <SolidColorBrush x:Key="BrushSageSoft" Color="#2234D399"/>
-            <SolidColorBrush x:Key="BrushSageBorder" Color="#5534D399"/>
+            <LinearGradientBrush x:Key="BrushBrandGradient" StartPoint="0,0" EndPoint="1,1">
+                <GradientStop Color="#A3FF3C" Offset="0.0"/>
+                <GradientStop Color="#2DD4BF" Offset="1.0"/>
+            </LinearGradientBrush>
+
+            <SolidColorBrush x:Key="BrushSage" Color="#2DD4BF"/>
+            <SolidColorBrush x:Key="BrushSageSoft" Color="#222DD4BF"/>
+            <SolidColorBrush x:Key="BrushSageBorder" Color="#582DD4BF"/>
 
             <SolidColorBrush x:Key="BrushAmber" Color="#F59E0B"/>
             <SolidColorBrush x:Key="BrushAmberSoft" Color="#28F59E0B"/>
@@ -42,14 +48,14 @@
             <SolidColorBrush x:Key="BrushCrimsonSoft" Color="#28EF4444"/>
             <SolidColorBrush x:Key="BrushCrimsonBorder" Color="#66EF4444"/>
 
-            <SolidColorBrush x:Key="BrushHairline" Color="#18FAF8F5"/>
-            <SolidColorBrush x:Key="BrushHairlineStrong" Color="#2CFAF8F5"/>
+            <SolidColorBrush x:Key="BrushHairline" Color="#16E8FFF6"/>
+            <SolidColorBrush x:Key="BrushHairlineStrong" Color="#30E8FFF6"/>
 
-            <!-- Overhead-lit specular 1px glass border -->
-            <LinearGradientBrush x:Key="BrushSpecularBorder" StartPoint="0,0" EndPoint="0,1">
-                <GradientStop Color="#2CFAF8F5" Offset="0.0"/>
-                <GradientStop Color="#14FAF8F5" Offset="0.35"/>
-                <GradientStop Color="#0CFAF8F5" Offset="1.0"/>
+            <!-- Overhead-lit cool liquid glass specular 1px rim -->
+            <LinearGradientBrush x:Key="BrushSpecularBorder" StartPoint="0,0" EndPoint="0.4,1">
+                <GradientStop Color="#34E8FFF6" Offset="0.0"/>
+                <GradientStop Color="#1CA3FF3C" Offset="0.32"/>
+                <GradientStop Color="#0CE8FFF6" Offset="1.0"/>
             </LinearGradientBrush>
 
             <!-- Frosted Glass Card -->
@@ -80,7 +86,7 @@
 
             <!-- Tactile <kbd> Keycap Badge -->
             <Style x:Key="Keycap" TargetType="Border">
-                <Setter Property="Background" Value="#BA141311"/>
+                <Setter Property="Background" Value="#BA091217"/>
                 <Setter Property="BorderBrush" Value="{StaticResource BrushSpecularBorder}"/>
                 <Setter Property="BorderThickness" Value="1"/>
                 <Setter Property="CornerRadius" Value="7"/>
@@ -89,14 +95,14 @@
             </Style>
 
             <!-- ========================================================================= -->
-            <!--  TACTILE PEBBLE BUTTONS (True Stadium Pills + Top Specular Highlight)     -->
+            <!--  TACTILE PEBBLE BUTTONS (Neon Bio-Lime Liquid Glass Pills)                -->
             <!-- ========================================================================= -->
             <Style x:Key="PebblePrimaryBtn" TargetType="Button">
-                <Setter Property="Background" Value="{StaticResource BrushBrand}"/>
-                <Setter Property="Foreground" Value="#FFFFFF"/>
+                <Setter Property="Background" Value="{StaticResource BrushBrandGradient}"/>
+                <Setter Property="Foreground" Value="{StaticResource BrushOnBrand}"/>
                 <Setter Property="FontFamily" Value="{StaticResource FontSans}"/>
                 <Setter Property="FontSize" Value="12"/>
-                <Setter Property="FontWeight" Value="SemiBold"/>
+                <Setter Property="FontWeight" Value="Bold"/>
                 <Setter Property="Padding" Value="16,7"/>
                 <Setter Property="Cursor" Value="Hand"/>
                 <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
@@ -112,13 +118,13 @@
                                     Background="{TemplateBinding Background}"
                                     CornerRadius="16"
                                     BorderThickness="1"
-                                    BorderBrush="#38FFFFFF"
+                                    BorderBrush="#52FFFFFF"
                                     SnapsToDevicePixels="True">
                                 <Border.Effect>
-                                    <DropShadowEffect Color="#D97757" BlurRadius="14" ShadowDepth="2" Opacity="0.32"/>
+                                    <DropShadowEffect Color="#A3FF3C" BlurRadius="16" ShadowDepth="1" Opacity="0.28"/>
                                 </Border.Effect>
                                 <Grid>
-                                    <Border CornerRadius="16" BorderThickness="0,1,0,0" BorderBrush="#4CFFFFFF" IsHitTestVisible="False"/>
+                                    <Border CornerRadius="16" BorderThickness="0,1,0,0" BorderBrush="#66FFFFFF" IsHitTestVisible="False"/>
                                     <ContentPresenter Margin="{TemplateBinding Padding}"
                                                       HorizontalAlignment="Center"
                                                       VerticalAlignment="Center"/>
@@ -273,12 +279,12 @@
                                             </Storyboard>
                                         </BeginStoryboard>
                                     </Trigger.ExitActions>
-                                    <Setter TargetName="Track" Property="Background" Value="{StaticResource BrushBrand}"/>
-                                    <Setter TargetName="Track" Property="BorderBrush" Value="#55FFFFFF"/>
-                                    <Setter TargetName="Thumb" Property="Fill" Value="#FFFFFF"/>
+                                    <Setter TargetName="Track" Property="Background" Value="{StaticResource BrushBrandSoft}"/>
+                                    <Setter TargetName="Track" Property="BorderBrush" Value="{StaticResource BrushBrand}"/>
+                                    <Setter TargetName="Thumb" Property="Fill" Value="{StaticResource BrushBrand}"/>
                                 </Trigger>
                                 <Trigger Property="IsMouseOver" Value="True">
-                                    <Setter TargetName="Track" Property="BorderBrush" Value="#48FAF8F5"/>
+                                    <Setter TargetName="Track" Property="BorderBrush" Value="#58E8FFF6"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
                         </ControlTemplate>
@@ -287,7 +293,7 @@
             </Style>
 
             <!-- ========================================================================= -->
-            <!--  SEGMENTED PILL NAVIGATION TABS & MODE SWITCH (True Stadium Radii)        -->
+            <!--  SEGMENTED PILL NAVIGATION TABS & MODE SWITCH (Liquid Bio-Lime Glass)     -->
             <!-- ========================================================================= -->
             <Style x:Key="SegmentTabRadio" TargetType="RadioButton">
                 <Setter Property="Cursor" Value="Hand"/>
@@ -313,9 +319,9 @@
                                     <Setter Property="Foreground" Value="{StaticResource BrushTextPrimary}"/>
                                 </Trigger>
                                 <Trigger Property="IsChecked" Value="True">
-                                    <Setter TargetName="Pill" Property="Background" Value="#DC2D2A26"/>
-                                    <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource BrushSpecularBorder}"/>
-                                    <Setter Property="Foreground" Value="{StaticResource BrushTextPrimary}"/>
+                                    <Setter TargetName="Pill" Property="Background" Value="{StaticResource BrushBrandSoft}"/>
+                                    <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource BrushBrandBorder}"/>
+                                    <Setter Property="Foreground" Value="{StaticResource BrushBrand}"/>
                                     <Setter Property="FontWeight" Value="SemiBold"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
@@ -349,7 +355,7 @@
                                 <Trigger Property="IsChecked" Value="True">
                                     <Setter TargetName="Pill" Property="Background" Value="{StaticResource BrushBrandSoft}"/>
                                     <Setter TargetName="Pill" Property="BorderBrush" Value="{StaticResource BrushBrandBorder}"/>
-                                    <Setter Property="Foreground" Value="{StaticResource BrushTextPrimary}"/>
+                                    <Setter Property="Foreground" Value="{StaticResource BrushBrand}"/>
                                     <Setter Property="FontWeight" Value="SemiBold"/>
                                 </Trigger>
                             </ControlTemplate.Triggers>
@@ -359,7 +365,7 @@
             </Style>
 
             <!-- ========================================================================= -->
-            <!--  CUSTOM TERRACOTTA STUDIO SLIDER                                          -->
+            <!--  CUSTOM NEON BIO-LIME STUDIO SLIDER                                       -->
             <!-- ========================================================================= -->
             <Style x:Key="StudioSlider" TargetType="Slider">
                 <Setter Property="Height" Value="24"/>
@@ -369,13 +375,13 @@
                     <Setter.Value>
                         <ControlTemplate TargetType="Slider">
                             <Grid VerticalAlignment="Center">
-                                <Border Height="5" CornerRadius="2.5" Background="#24FAF8F5" VerticalAlignment="Center"/>
+                                <Border Height="5" CornerRadius="2.5" Background="#24E8FFF6" VerticalAlignment="Center"/>
                                 <Track x:Name="PART_Track">
                                     <Track.DecreaseRepeatButton>
                                         <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="5" CornerRadius="2.5" Background="{StaticResource BrushBrand}"/>
+                                                    <Border Height="5" CornerRadius="2.5" Background="{StaticResource BrushBrandGradient}"/>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>
@@ -393,9 +399,9 @@
                                         <Thumb Width="17" Height="17">
                                             <Thumb.Template>
                                                 <ControlTemplate TargetType="Thumb">
-                                                    <Ellipse x:Name="Ring" Fill="#FAF8F5" Stroke="{StaticResource BrushBrand}" StrokeThickness="2.5">
+                                                    <Ellipse x:Name="Ring" Fill="#071204" Stroke="{StaticResource BrushBrand}" StrokeThickness="2.5">
                                                         <Ellipse.Effect>
-                                                            <DropShadowEffect Color="#D97757" BlurRadius="10" ShadowDepth="0" Opacity="0.45"/>
+                                                            <DropShadowEffect Color="#A3FF3C" BlurRadius="10" ShadowDepth="0" Opacity="0.55"/>
                                                         </Ellipse.Effect>
                                                     </Ellipse>
                                                     <ControlTemplate.Triggers>

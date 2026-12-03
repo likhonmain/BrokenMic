@@ -36,8 +36,8 @@ public sealed class TrayController : IDisposable
         {
             Renderer = new ObsidianDarkMenuRenderer(),
             ShowImageMargin = true,
-            BackColor = Color.FromArgb(29, 28, 26),
-            ForeColor = Color.FromArgb(250, 248, 245),
+            BackColor = Color.FromArgb(13, 22, 28),
+            ForeColor = Color.FromArgb(242, 251, 247),
             Font = new Font("Segoe UI", 9.5f, FontStyle.Regular)
         };
 
@@ -115,12 +115,12 @@ public sealed class TrayController : IDisposable
 
         Color accent = state switch
         {
-            MicIndicatorState.Live => Color.FromArgb(52, 211, 153),         // Sage Emerald
-            MicIndicatorState.Standby => Color.FromArgb(217, 119, 87),      // Warm Terracotta
+            MicIndicatorState.Live => Color.FromArgb(163, 255, 60),         // Neon Bio-Lime (#A3FF3C)
+            MicIndicatorState.Standby => Color.FromArgb(45, 212, 191),      // Bio-Teal (#2DD4BF)
             MicIndicatorState.PausedYielded => Color.FromArgb(245, 158, 11),// Amber
             MicIndicatorState.Muted => Color.FromArgb(245, 158, 11),        // Amber
             MicIndicatorState.Error => Color.FromArgb(239, 68, 68),         // Crimson
-            _ => Color.FromArgb(128, 123, 116)                              // Warm Stone Gray
+            _ => Color.FromArgb(106, 132, 127)                              // Cool Slate
         };
 
         using var bmp = new Bitmap(32, 32);
@@ -130,7 +130,7 @@ public sealed class TrayController : IDisposable
             g.PixelOffsetMode = PixelOffsetMode.HighQuality;
             g.Clear(Color.Transparent);
 
-            using var bgBrush = new SolidBrush(Color.FromArgb(26, 25, 23));
+            using var bgBrush = new SolidBrush(Color.FromArgb(7, 13, 17));
             g.FillEllipse(bgBrush, 1, 1, 30, 30);
 
             using var ringPen = new Pen(accent, 2.8f);
@@ -173,14 +173,14 @@ public sealed class TrayController : IDisposable
 
         protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
         {
-            e.TextColor = Color.FromArgb(250, 248, 245);
+            e.TextColor = Color.FromArgb(242, 251, 247);
             base.OnRenderItemText(e);
         }
 
         protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
         {
             int y = e.Item.Height / 2;
-            using var pen = new Pen(Color.FromArgb(46, 250, 248, 245));
+            using var pen = new Pen(Color.FromArgb(40, 232, 255, 246));
             e.Graphics.DrawLine(pen, 8, y, e.Item.Width - 8, y);
         }
 
@@ -188,16 +188,16 @@ public sealed class TrayController : IDisposable
         {
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
             var r = new Rectangle(e.ImageRectangle.X + 4, e.ImageRectangle.Y + 4, 8, 8);
-            using var b = new SolidBrush(Color.FromArgb(217, 119, 87));
+            using var b = new SolidBrush(Color.FromArgb(163, 255, 60));
             e.Graphics.FillEllipse(b, r);
         }
     }
 
     private sealed class ObsidianColorTable : ProfessionalColorTable
     {
-        private static readonly Color Bg = Color.FromArgb(29, 28, 26);
-        private static readonly Color Hover = Color.FromArgb(49, 46, 42);
-        private static readonly Color Border = Color.FromArgb(62, 58, 53);
+        private static readonly Color Bg = Color.FromArgb(13, 22, 28);
+        private static readonly Color Hover = Color.FromArgb(23, 39, 48);
+        private static readonly Color Border = Color.FromArgb(42, 68, 62);
 
         public override Color ToolStripDropDownBackground => Bg;
         public override Color ImageMarginGradientBegin => Bg;

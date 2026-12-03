@@ -108,13 +108,20 @@ internal static class NativeMethods
     {
         try
         {
-            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: true);
+            using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true);
             if (key == null) return;
             if (enable)
             {
                 string? exe = Environment.ProcessPath;
                 if (!string.IsNullOrWhiteSpace(exe))
-                    key.SetValue(AppValueName, $"\"{exe}\" --minimized");
+                {
+                    string file = Path.GetFileName(exe);
+                    if (!file.Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase) &&
+                        !file.StartsWith("testhost", StringComparison.OrdinalIgnoreCase))
+                    {
+                        key.SetValue(AppValueName, $"\"{exe}\" --minimized");
+                    }
+                }
             }
             else
             {

@@ -14,10 +14,12 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
 import android.widget.TextView
+import androidx.core.content.res.ResourcesCompat
+import com.likhon.brokenmic.R
 
 /**
- * Compact draggable floating indicator pill shown ONLY while the PC is actively capturing
- * audio from the phone microphone (toggleable in settings). Tap to mute/unmute quickly.
+ * Compact draggable Liquid Glass floating indicator pill shown ONLY while the PC is actively
+ * capturing audio from the phone microphone (toggleable in settings). Tap to mute/unmute quickly.
  */
 class LiveOverlayPill(
     private val context: Context,
@@ -40,11 +42,18 @@ class LiveOverlayPill(
             if (!shown) showInternal()
             labelView?.text = text
             val dotColor = when {
-                muted -> Color.parseColor("#F59E0B")
-                rmsLevel > 0.04f -> Color.parseColor("#22C55E")
-                else -> Color.parseColor("#38BDF8")
+                muted -> Color.parseColor("#FBBF24")
+                rmsLevel > 0.03f -> Color.parseColor("#A3FF3C") // Neon Bio-Lime active voice
+                else -> Color.parseColor("#2DD4BF")             // Bio-Teal quiet carrier
+            }
+            val borderColor = when {
+                muted -> Color.parseColor("#88FBBF24")
+                rmsLevel > 0.03f -> Color.parseColor("#88A3FF3C")
+                else -> Color.parseColor("#772DD4BF")
             }
             (dotView?.background as? GradientDrawable)?.setColor(dotColor)
+            val dp = context.resources.displayMetrics.density
+            (rootView?.background as? GradientDrawable)?.setStroke((1.2f * dp).toInt(), borderColor)
         }
     }
 
@@ -59,30 +68,35 @@ class LiveOverlayPill(
             val container = LinearLayout(context).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL
-                setPadding((10 * dp).toInt(), (6 * dp).toInt(), (12 * dp).toInt(), (6 * dp).toInt())
+                setPadding((12 * dp).toInt(), (7 * dp).toInt(), (14 * dp).toInt(), (7 * dp).toInt())
+                elevation = 10 * dp
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 20 * dp
-                    setColor(Color.parseColor("#E6141822"))
-                    setStroke((1.2f * dp).toInt(), Color.parseColor("#8822C55E"))
+                    cornerRadius = 24 * dp
+                    setColor(Color.parseColor("#EB070D11"))
+                    setStroke((1.2f * dp).toInt(), Color.parseColor("#88A3FF3C"))
                 }
             }
 
             val dot = View(context).apply {
                 val sz = (9 * dp).toInt()
                 layoutParams = LinearLayout.LayoutParams(sz, sz).apply {
-                    marginEnd = (7 * dp).toInt()
+                    marginEnd = (8 * dp).toInt()
                 }
                 background = GradientDrawable().apply {
                     shape = GradientDrawable.OVAL
-                    setColor(Color.parseColor("#22C55E"))
+                    setColor(Color.parseColor("#A3FF3C"))
                 }
             }
 
             val tv = TextView(context).apply {
                 text = "PC Mic LIVE"
-                setTextColor(Color.parseColor("#F8FAFC"))
-                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setTextColor(Color.parseColor("#F2FBF7"))
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                letterSpacing = -0.01f
+                try {
+                    typeface = ResourcesCompat.getFont(context, R.font.plus_jakarta_sans_semibold)
+                } catch (_: Throwable) {}
             }
 
             container.addView(dot)

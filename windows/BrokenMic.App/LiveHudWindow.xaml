@@ -16,13 +16,13 @@
 
     <Border x:Name="PillBorder"
             CornerRadius="26"
-            Background="#EB191816"
-            BorderBrush="#5534D399"
+            Background="#EE070D11"
+            BorderBrush="#66A3FF3C"
             BorderThickness="1.2"
             Padding="14,8"
             Margin="8">
         <Border.Effect>
-            <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.62" Color="#000000"/>
+            <DropShadowEffect BlurRadius="20" ShadowDepth="4" Opacity="0.65" Color="#000000"/>
         </Border.Effect>
 
         <Grid>
@@ -35,17 +35,17 @@
 
             <!-- Breathing Status Dot -->
             <Grid Grid.Column="0" Width="12" Height="12" VerticalAlignment="Center" Margin="0,0,10,0">
-                <Ellipse x:Name="PulseRing" Width="12" Height="12" Fill="#34D399" Opacity="0.35"/>
-                <Ellipse x:Name="StatusDot" Width="8.5" Height="8.5" Fill="#34D399" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                <Ellipse x:Name="PulseRing" Width="12" Height="12" Fill="#A3FF3C" Opacity="0.35"/>
+                <Ellipse x:Name="StatusDot" Width="8.5" Height="8.5" Fill="#A3FF3C" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </Grid>
 
             <!-- Title + Monospace Telemetry Subtext -->
             <StackPanel Grid.Column="1" VerticalAlignment="Center" Margin="0,0,10,0">
                 <TextBlock x:Name="TitleText" Text="LIVE · OnePlus 15"
-                           FontFamily="{StaticResource FontDisplay}" Foreground="#FAF8F5"
+                           FontFamily="{StaticResource FontDisplay}" Foreground="#F2FBF7"
                            FontSize="12" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
                 <TextBlock x:Name="SubText" Text="Wi-Fi · 18ms · Discord"
-                           FontFamily="{StaticResource FontMono}" Foreground="#ACA79F"
+                           FontFamily="{StaticResource FontMono}" Foreground="#93ACA6"
                            FontSize="10" TextTrimming="CharacterEllipsis" Margin="0,1,0,0"/>
             </StackPanel>
 
@@ -56,8 +56,8 @@
             <!-- Circular Vector Mute Button -->
             <Button x:Name="MuteBtn" Grid.Column="3" Width="28" Height="28"
                     ToolTip="Mute / Unmute (Ctrl+Alt+M)"
-                    Background="#1CFAF8F5" Foreground="#FAF8F5"
-                    BorderBrush="#22FAF8F5" BorderThickness="1"
+                    Background="#1CE8FFF6" Foreground="#F2FBF7"
+                    BorderBrush="#24E8FFF6" BorderThickness="1"
                     Cursor="Hand" Click="MuteBtn_Click">
                 <Button.Template>
                     <ControlTemplate TargetType="Button">

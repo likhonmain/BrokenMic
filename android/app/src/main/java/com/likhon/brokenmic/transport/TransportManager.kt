@@ -450,7 +450,7 @@ class TransportManager(
             .put("sampleRate", ProtocolConstants.SAMPLE_RATE)
             .put("channels", ProtocolConstants.CHANNELS)
             .put("frameMs", ProtocolConstants.FRAME_MS)
-            .put("appVersion", "1.3.0")
+            .put("appVersion", "1.4.0")
             .put("remoteMode", prefs.remoteTailscaleMode)
         val flags = if (prefs.remoteTailscaleMode) ProtocolConstants.FLAG_REMOTE else ProtocolConstants.FLAG_NONE
         return BmicPacket.createJson(ProtocolConstants.TYPE_HELLO, json, nextSeq(), flags)

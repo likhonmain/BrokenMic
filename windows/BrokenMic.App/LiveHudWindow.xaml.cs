@@ -22,12 +22,12 @@ public partial class LiveHudWindow : Window
     private DateTime _quickBannerUntilUtc = DateTime.MinValue;
     private MicIndicatorState _lastState = MicIndicatorState.Standby;
 
-    private static readonly WpfBrush SageBrush = new SolidColorBrush(WpfColor.FromRgb(52, 211, 153));
-    private static readonly WpfBrush BrandBrush = new SolidColorBrush(WpfColor.FromRgb(217, 119, 87));
+    private static readonly WpfBrush LimeBrush = new SolidColorBrush(WpfColor.FromRgb(163, 255, 60));    // Neon Bio-Lime (#A3FF3C)
+    private static readonly WpfBrush TealBrush = new SolidColorBrush(WpfColor.FromRgb(45, 212, 191));    // Bio-Teal (#2DD4BF)
     private static readonly WpfBrush AmberBrush = new SolidColorBrush(WpfColor.FromRgb(245, 158, 11));
     private static readonly WpfBrush CrimsonBrush = new SolidColorBrush(WpfColor.FromRgb(239, 68, 68));
-    private static readonly WpfBrush MutedBrush = new SolidColorBrush(WpfColor.FromRgb(122, 117, 110));
-    private static readonly WpfBrush DimBarBrush = new SolidColorBrush(WpfColor.FromArgb(42, 250, 248, 245));
+    private static readonly WpfBrush MutedBrush = new SolidColorBrush(WpfColor.FromRgb(106, 132, 127));
+    private static readonly WpfBrush DimBarBrush = new SolidColorBrush(WpfColor.FromArgb(40, 232, 255, 246));
 
     public LiveHudWindow(TransportOrchestrator orchestrator)
     {
@@ -173,8 +173,8 @@ public partial class LiveHudWindow : Window
     {
         WpfBrush dot = state switch
         {
-            MicIndicatorState.Live => SageBrush,
-            MicIndicatorState.Standby => BrandBrush,
+            MicIndicatorState.Live => LimeBrush,
+            MicIndicatorState.Standby => TealBrush,
             MicIndicatorState.PausedYielded or MicIndicatorState.Muted => AmberBrush,
             MicIndicatorState.Error => CrimsonBrush,
             _ => MutedBrush
@@ -185,16 +185,16 @@ public partial class LiveHudWindow : Window
 
         PillBorder.BorderBrush = state switch
         {
-            MicIndicatorState.Live => new SolidColorBrush(WpfColor.FromArgb(115, 52, 211, 153)),
-            MicIndicatorState.Standby => new SolidColorBrush(WpfColor.FromArgb(120, 217, 119, 87)),
+            MicIndicatorState.Live => new SolidColorBrush(WpfColor.FromArgb(130, 163, 255, 60)),
+            MicIndicatorState.Standby => new SolidColorBrush(WpfColor.FromArgb(120, 45, 212, 191)),
             MicIndicatorState.PausedYielded or MicIndicatorState.Muted => new SolidColorBrush(WpfColor.FromArgb(140, 245, 158, 11)),
             MicIndicatorState.Error => new SolidColorBrush(WpfColor.FromArgb(180, 239, 68, 68)),
-            _ => new SolidColorBrush(WpfColor.FromArgb(65, 250, 248, 245))
+            _ => new SolidColorBrush(WpfColor.FromArgb(65, 232, 255, 246))
         };
 
         MuteBtn.Background = state == MicIndicatorState.Muted
             ? new SolidColorBrush(WpfColor.FromArgb(65, 245, 158, 11))
-            : new SolidColorBrush(WpfColor.FromArgb(26, 250, 248, 245));
+            : new SolidColorBrush(WpfColor.FromArgb(26, 232, 255, 246));
     }
 
     private void StepBars()
@@ -208,7 +208,7 @@ public partial class LiveHudWindow : Window
             _barDisplay[i] = cur;
 
             _bars[i].Height = Math.Max(3, cur * 20.0);
-            _bars[i].Fill = !isLive ? DimBarBrush : (cur > 0.72 ? BrandBrush : SageBrush);
+            _bars[i].Fill = !isLive ? DimBarBrush : (cur > 0.55 ? LimeBrush : TealBrush);
         }
     }
 

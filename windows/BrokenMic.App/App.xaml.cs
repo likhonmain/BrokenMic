@@ -59,6 +59,8 @@ public partial class App : System.Windows.Application
         StartWakeListener(_wakeCts.Token);
 
         var config = AppConfig.Load();
+        // Keep Windows startup registration automatically synced with config (ON by default since v1.4)
+        NativeMethods.SetStartWithWindows(config.StartWithWindows);
         _orchestrator = new TransportOrchestrator(config);
 
         _tray = new TrayController(
