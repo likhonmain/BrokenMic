@@ -592,7 +592,7 @@ class MainActivity : ComponentActivity() {
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "v1.4.1",
+                                text = "v1.5",
                                 fontFamily = JetBrainsMono,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium,

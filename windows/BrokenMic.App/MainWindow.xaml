@@ -81,7 +81,7 @@
                         <Border Background="{StaticResource BrushWellRecessed}"
                                 BorderBrush="{StaticResource BrushHairline}" BorderThickness="1"
                                 CornerRadius="9" Padding="8,2" Margin="8,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Text="v1.4" FontFamily="{StaticResource FontMono}" FontSize="10"
+                            <TextBlock Text="v1.5" FontFamily="{StaticResource FontMono}" FontSize="10"
                                        Foreground="{StaticResource BrushTextSecondary}"/>
                         </Border>
                     </StackPanel>
