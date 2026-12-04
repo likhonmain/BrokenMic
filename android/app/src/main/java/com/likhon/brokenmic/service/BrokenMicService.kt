@@ -1,5 +1,6 @@
 package com.likhon.brokenmic.service
 
+import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -7,6 +8,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.BatteryManager
@@ -17,6 +19,8 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.likhon.brokenmic.R
 import com.likhon.brokenmic.audio.MicCaptureEngine
 import com.likhon.brokenmic.audio.MicYieldCoordinator
 import com.likhon.brokenmic.ble.BleBeaconScanner
@@ -48,6 +52,8 @@ data class PhoneUiState(
     val encodeUs: Long = 0L,
     val rmsLevel: Float = 0f,
     val remoteMode: Boolean = false,
+    val micFgsArmed: Boolean = false,
+    val bgMicBlockedHint: Boolean = false,
     val statusDetail: String = "BrokenMic is OFF"
 )
 
@@ -59,6 +65,8 @@ class BrokenMicService : Service() {
         const val ACTION_TOGGLE_MUTE = "com.likhon.brokenmic.TOGGLE_MUTE"
         const val ACTION_BLE_WAKE = "com.likhon.brokenmic.BLE_WAKE"
         const val ACTION_REFRESH_SETTINGS = "com.likhon.brokenmic.REFRESH_SETTINGS"
+        const val ACTION_ARM_MIC_FROM_UI = "com.likhon.brokenmic.ARM_MIC_FROM_UI"
+        const val EXTRA_FROM_USER_ACTION = "from_user_action"
 
         private const val CHANNEL_ID = "brokenmic_live_channel"
         private const val NOTIF_ID = 48701
@@ -87,6 +95,8 @@ class BrokenMicService : Service() {
     @Volatile private var lastNotifUpdateMs = 0L
     @Volatile private var lastNotifSignature = ""
     @Volatile private var lastStatusPushMs = 0L
+    @Volatile private var micFgsCurrentlyHeld = false
+    @Volatile private var bgMicBlockedByOs = false
 
     override fun onCreate() {
         super.onCreate()
@@ -157,7 +167,7 @@ class BrokenMicService : Service() {
                     yieldCoordinator.refreshSystemCallState()
                 }
                 val shouldBeStreaming = prefs.masterEnabled && roleActive && wantCapture && !yieldCoordinator.isYielded()
-                if (stateChanged || (shouldBeStreaming && !captureEngine.isCapturing)) {
+                if (stateChanged || (shouldBeStreaming && !captureEngine.isCapturing && !bgMicBlockedByOs)) {
                     updateState { copy(role = assignedRole, pcRequestedCapture = pcWantsCapture) }
                     applyEffectiveCaptureState()
                     pushPhoneStatus(captureEngine.lastEncodeUs)
@@ -215,6 +225,14 @@ class BrokenMicService : Service() {
                 transportManager.notifyBleBeaconSeen(lanIp, udpPort)
                 return START_STICKY
             }
+            ACTION_ARM_MIC_FROM_UI -> {
+                if (!prefs.masterEnabled) return START_NOT_STICKY
+                startStandbyForeground(fromUserAction = true)
+                ensureMasterRunning()
+                applyEffectiveCaptureState()
+                refreshNotification(force = true)
+                return START_STICKY
+            }
             ACTION_REFRESH_SETTINGS -> {
                 captureEngine.codec = prefs.codec
                 captureEngine.useHardwareNs = prefs.hardwareNoiseSuppressor
@@ -225,8 +243,9 @@ class BrokenMicService : Service() {
             }
             else -> {
                 // ACTION_START_MASTER or system restart
+                val fromUser = intent?.getBooleanExtra(EXTRA_FROM_USER_ACTION, false) == true
                 prefs.masterEnabled = true
-                startStandbyForeground()
+                startStandbyForeground(fromUserAction = fromUser)
                 ensureMasterRunning()
                 return START_STICKY
             }
@@ -243,8 +262,15 @@ class BrokenMicService : Service() {
             rootOptAppliedThisRun = true
             Thread({
                 try {
-                    if (RootHelper.isRootAvailable()) {
+                    val hasRoot = RootHelper.isRootAvailable()
+                    prefs.rootDetectedCached = hasRoot
+                    if (hasRoot) {
                         RootHelper.applyRootOptimizations(packageName)
+                        synchronized(captureLock) {
+                            if (micFgsCurrentlyHeld && !captureEngine.isCapturing) {
+                                demoteToStandbyForeground()
+                            }
+                        }
                     }
                 } catch (_: Throwable) {}
             }, "BrokenMic-RootOpt").apply {
@@ -267,6 +293,8 @@ class BrokenMicService : Service() {
         prefs.masterEnabled = false
         pcWantsCapture = false
         assignedRole = "STANDBY"
+        micFgsCurrentlyHeld = false
+        bgMicBlockedByOs = false
         captureEngine.stopAndReleaseSync()
         releaseStreamLocks()
         releaseStandbyWakeLock()
@@ -332,14 +360,18 @@ class BrokenMicService : Service() {
 
         val wasStreaming = captureEngine.isCapturing
         if (shouldStream && !wasStreaming) {
-            promoteToMicrophoneForeground()
+            if (!promoteToMicrophoneForeground()) {
+                return@synchronized
+            }
             acquireStreamLocks()
             val ok = captureEngine.start()
             if (ok) {
+                bgMicBlockedByOs = false
                 vibrateSubtle(isStart = true)
                 updateState {
                     copy(
                         isLiveStreaming = true,
+                        bgMicBlockedHint = false,
                         statusDetail = buildStatusSummary(connected, transport, pcName)
                     )
                 }
@@ -378,8 +410,39 @@ class BrokenMicService : Service() {
         }
     }
 
-    private fun startStandbyForeground() {
+    /**
+     * Rooted / LSPosed phones use BrokenMicHook to promote/demote seamlessly on demand -> keep original path 100% untouched.
+     * Non-rooted Android 14-16 phones MUST hold FOREGROUND_SERVICE_TYPE_MICROPHONE from when the user taps Power ON,
+     * otherwise Android blocks background promotion when Windows Auto On-Demand requests the mic later.
+     */
+    private fun shouldKeepMicFgsInStandby(): Boolean =
+        !prefs.rootDetectedCached && !yieldCoordinator.hookAlive
+
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun startStandbyForeground(fromUserAction: Boolean = false) {
         val notif = buildNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+            shouldKeepMicFgsInStandby() &&
+            hasRecordAudioPermission() &&
+            (fromUserAction || micFgsCurrentlyHeld)
+        ) {
+            try {
+                startForeground(
+                    NOTIF_ID,
+                    notif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+                micFgsCurrentlyHeld = true
+                bgMicBlockedByOs = false
+                updateState { copy(micFgsArmed = true, bgMicBlockedHint = false) }
+                return
+            } catch (t: Throwable) {
+                android.util.Log.w("BrokenMic", "Non-root standby mic FGS arm deferred: ${t.message}")
+            }
+        }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             try {
                 startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
@@ -389,26 +452,84 @@ class BrokenMicService : Service() {
         } else {
             startForeground(NOTIF_ID, notif)
         }
+        if (!shouldKeepMicFgsInStandby()) {
+            micFgsCurrentlyHeld = false
+        }
     }
 
-    private fun promoteToMicrophoneForeground() {
+    private fun promoteToMicrophoneForeground(): Boolean {
+        if (!hasRecordAudioPermission()) {
+            bgMicBlockedByOs = true
+            updateState {
+                copy(
+                    micFgsArmed = false,
+                    bgMicBlockedHint = true,
+                    isLiveStreaming = false,
+                    statusDetail = "Grant Microphone permission inside BrokenMic"
+                )
+            }
+            sendErrorStatus("Microphone permission not granted on phone")
+            refreshNotification(force = true)
+            return false
+        }
+
         val notif = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
+            // On non-root where MICROPHONE FGS is already held from UI start, no risky background re-promotion needed!
+            if (shouldKeepMicFgsInStandby() && micFgsCurrentlyHeld) {
+                bgMicBlockedByOs = false
+                return true
+            }
+            return try {
                 startForeground(
                     NOTIF_ID,
                     notif,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
                 )
+                micFgsCurrentlyHeld = true
+                bgMicBlockedByOs = false
+                updateState { copy(micFgsArmed = true, bgMicBlockedHint = false) }
+                true
             } catch (t: Throwable) {
-                android.util.Log.w("BrokenMic", "promoteToMicrophoneForeground failed: ${t.message}")
-                try { startForeground(NOTIF_ID, notif) } catch (_: Throwable) {}
+                android.util.Log.w("BrokenMic", "promoteToMicrophoneForeground blocked by OS: ${t.message}")
+                if (shouldKeepMicFgsInStandby()) {
+                    // Android 14-16 blocked background mic promotion on non-root!
+                    // Avoid starting a silently-muted AudioRecord (which would trigger false "Another App" yield).
+                    micFgsCurrentlyHeld = false
+                    bgMicBlockedByOs = true
+                    updateState {
+                        copy(
+                            micFgsArmed = false,
+                            bgMicBlockedHint = true,
+                            isLiveStreaming = false,
+                            statusDetail = "Tap to open BrokenMic once to arm background mic"
+                        )
+                    }
+                    sendErrorStatus("Open BrokenMic on phone once to arm background mic")
+                    refreshNotification(force = true)
+                    false
+                } else {
+                    try { startForeground(NOTIF_ID, notif) } catch (_: Throwable) {}
+                    true
+                }
             }
         }
+        micFgsCurrentlyHeld = true
+        return true
     }
 
     private fun demoteToStandbyForeground() {
-        startStandbyForeground()
+        // CRITICAL FOR NON-ROOT AUTO ON-DEMAND:
+        // On non-rooted Android 14-16, keep FOREGROUND_SERVICE_TYPE_MICROPHONE attached in Standby
+        // (AudioRecord is stopped & released -> mic hardware 100% closed, no green dot, zero drain)
+        // so subsequent Windows Auto On-Demand requests wake Standby -> LIVE reliably in the background.
+        // On rooted / LSPosed phones, demote back to CONNECTED_DEVICE exactly as before.
+        if (shouldKeepMicFgsInStandby() && micFgsCurrentlyHeld) {
+            refreshNotification(force = true)
+            return
+        }
+        micFgsCurrentlyHeld = false
+        startStandbyForeground(fromUserAction = false)
     }
 
     private fun acquireStandbyWakeLock() {
@@ -519,6 +640,7 @@ class BrokenMicService : Service() {
         return when {
             !prefs.masterEnabled -> "BrokenMic is OFF"
             !connected -> "Waiting for PC nearby..."
+            bgMicBlockedByOs -> "Tap to open BrokenMic once to arm background mic"
             yieldCoordinator.isYielded() -> "Paused — ${yieldCoordinator.yieldReason()} using mic"
             phoneMuted -> "Muted • Connected to $target (${transport.label})"
             captureEngine.isCapturing -> {
@@ -555,6 +677,7 @@ class BrokenMicService : Service() {
         )
 
         val title = when {
+            st.bgMicBlockedHint -> "BrokenMic — Tap Once to Arm Mic"
             st.isYielded -> "BrokenMic PAUSED (${st.yieldedBy})"
             st.isMuted -> "BrokenMic MUTED"
             st.isLiveStreaming -> "BrokenMic LIVE → ${st.pcName.ifBlank { "PC" }}"
@@ -563,7 +686,7 @@ class BrokenMicService : Service() {
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+            .setSmallIcon(R.drawable.ic_stat_brokenmic)
             .setContentTitle(title)
             .setContentText(st.statusDetail)
             .setOngoing(true)
@@ -576,7 +699,7 @@ class BrokenMicService : Service() {
 
     private fun refreshNotification(force: Boolean) {
         val st = _state.value
-        val sig = "${st.isYielded}|${st.isMuted}|${st.isLiveStreaming}|${st.connected}|${st.statusDetail}|$phoneMuted"
+        val sig = "${st.bgMicBlockedHint}|${st.isYielded}|${st.isMuted}|${st.isLiveStreaming}|${st.connected}|${st.statusDetail}|$phoneMuted"
         val now = System.currentTimeMillis()
         if (!force && sig == lastNotifSignature) return
         if (!force && now - lastNotifUpdateMs < 900L) return
@@ -593,6 +716,8 @@ class BrokenMicService : Service() {
     }
 
     override fun onDestroy() {
+        micFgsCurrentlyHeld = false
+        bgMicBlockedByOs = false
         captureEngine.stopAndReleaseSync()
         releaseStreamLocks()
         releaseStandbyWakeLock()

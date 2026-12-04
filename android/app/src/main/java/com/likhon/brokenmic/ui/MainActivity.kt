@@ -7,11 +7,14 @@ import android.bluetooth.BluetoothManager
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.provider.Settings
 import android.widget.Toast
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -130,10 +133,27 @@ private val BrokenMicTypography = Typography(
 class MainActivity : ComponentActivity() {
 
     private lateinit var prefs: PrefsManager
+    private var resumeTick by mutableIntStateOf(0)
 
     private val permLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { }
+    ) {
+        resumeTick++
+        if (prefs.masterEnabled && !prefs.rootDetectedCached && hasRecordAudioPermission() && !BrokenMicService.state.value.micFgsArmed) {
+            armBackgroundMicFromUi()
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumeTick++
+        // On non-rooted devices, silently arm the background microphone pass whenever the user opens BrokenMic
+        // (for example after a phone reboot or if Android cleared the background mic capability).
+        // Rooted devices (prefs.rootDetectedCached == true) skip this completely and keep their original path!
+        if (prefs.masterEnabled && !prefs.rootDetectedCached && hasRecordAudioPermission() && !BrokenMicService.state.value.micFgsArmed) {
+            armBackgroundMicFromUi()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge(
@@ -175,10 +195,61 @@ class MainActivity : ComponentActivity() {
         permLauncher.launch(perms.toTypedArray())
     }
 
+    private fun hasRecordAudioPermission(): Boolean =
+        ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    private fun isBatteryUnrestricted(): Boolean {
+        return try {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.isIgnoringBatteryOptimizations(packageName)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestIgnoreBatteryOptimizations() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (_: Throwable) {
+            openAppInfoSettings()
+        }
+    }
+
+    private fun openAppInfoSettings() {
+        try {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        } catch (_: Throwable) {
+            Toast.makeText(this, "Open Android Settings > Apps > BrokenMic", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun armBackgroundMicFromUi() {
+        if (!prefs.masterEnabled || !hasRecordAudioPermission()) return
+        val intent = Intent(this, BrokenMicService::class.java).apply {
+            action = BrokenMicService.ACTION_ARM_MIC_FROM_UI
+            putExtra(BrokenMicService.EXTRA_FROM_USER_ACTION, true)
+        }
+        try {
+            startForegroundService(intent)
+        } catch (_: Throwable) {}
+    }
+
     private fun setMasterPower(on: Boolean) {
         prefs.masterEnabled = on
         val intent = Intent(this, BrokenMicService::class.java).apply {
             action = if (on) BrokenMicService.ACTION_START_MASTER else BrokenMicService.ACTION_STOP_MASTER
+            if (on) putExtra(BrokenMicService.EXTRA_FROM_USER_ACTION, true)
         }
         try {
             if (on) startForegroundService(intent) else startService(intent)
@@ -234,9 +305,21 @@ class MainActivity : ComponentActivity() {
         var dozeExempt by remember { mutableStateOf(false) }
         var rootMsg by remember { mutableStateOf("") }
         var btStatus by remember { mutableStateOf(getBluetoothPairingStatus(prefs.pcBtMac)) }
+        var hasMicPerm by remember { mutableStateOf(hasRecordAudioPermission()) }
+        var batteryUnrestricted by remember { mutableStateOf(isBatteryUnrestricted()) }
+        var overlayGranted by remember { mutableStateOf(Settings.canDrawOverlays(this@MainActivity)) }
 
         LaunchedEffect(state.masterOn) {
             masterChecked = state.masterOn || prefs.masterEnabled
+        }
+        LaunchedEffect(resumeTick) {
+            hasMicPerm = hasRecordAudioPermission()
+            batteryUnrestricted = isBatteryUnrestricted()
+            overlayGranted = Settings.canDrawOverlays(this@MainActivity)
+            btStatus = getBluetoothPairingStatus(btMac)
+            if (rootAvailable == false) {
+                dozeExempt = batteryUnrestricted
+            }
         }
         LaunchedEffect(state.connected, btMac) {
             if (state.connected) {
@@ -249,7 +332,8 @@ class MainActivity : ComponentActivity() {
         LaunchedEffect(Unit) {
             withContext(Dispatchers.IO) {
                 val hasRoot = RootHelper.isRootAvailable()
-                val exempt = if (hasRoot) RootHelper.isDozeWhitelisted(packageName) else false
+                prefs.rootDetectedCached = hasRoot
+                val exempt = if (hasRoot) RootHelper.isDozeWhitelisted(packageName) else isBatteryUnrestricted()
                 rootAvailable = hasRoot
                 dozeExempt = exempt
             }
@@ -306,7 +390,10 @@ class MainActivity : ComponentActivity() {
                                     remoteChecked = remoteChecked,
                                     tsIpConfigured = tsIp.isNotBlank(),
                                     btPaired = btStatus.first,
+                                    rootAvailable = rootAvailable,
                                     dozeExempt = dozeExempt,
+                                    batteryUnrestricted = batteryUnrestricted,
+                                    hasMicPerm = hasMicPerm,
                                     onTogglePower = {
                                         val next = !masterChecked
                                         masterChecked = next
@@ -324,6 +411,14 @@ class MainActivity : ComponentActivity() {
                                         remoteChecked = !remoteChecked
                                         prefs.remoteTailscaleMode = remoteChecked
                                         notifyServiceRefresh()
+                                    },
+                                    onArmBackgroundMic = {
+                                        if (!hasRecordAudioPermission()) {
+                                            requestNeededPermissions()
+                                        } else {
+                                            armBackgroundMicFromUi()
+                                            Toast.makeText(this@MainActivity, "Background mic armed!", Toast.LENGTH_SHORT).show()
+                                        }
                                     },
                                     onOpenShieldTab = { selectedTab = 2 }
                                 )
@@ -371,6 +466,9 @@ class MainActivity : ComponentActivity() {
                                     rootAvailable = rootAvailable,
                                     dozeExempt = dozeExempt,
                                     rootMsg = rootMsg,
+                                    hasMicPerm = hasMicPerm,
+                                    batteryUnrestricted = batteryUnrestricted,
+                                    overlayGranted = overlayGranted,
                                     onCodecChange = {
                                         codecOpus = it
                                         prefs.codec = if (it) "OPUS" else "PCM16"
@@ -401,11 +499,16 @@ class MainActivity : ComponentActivity() {
                                     onApplyRoot = {
                                         scope.launch {
                                             val res = withContext(Dispatchers.IO) { RootHelper.applyRootOptimizations(packageName) }
+                                            val hasRootNow = withContext(Dispatchers.IO) { RootHelper.isRootAvailable() }
+                                            prefs.rootDetectedCached = hasRootNow
                                             dozeExempt = withContext(Dispatchers.IO) { RootHelper.isDozeWhitelisted(packageName) }
-                                            rootAvailable = withContext(Dispatchers.IO) { RootHelper.isRootAvailable() }
+                                            rootAvailable = hasRootNow
                                             rootMsg = if (res.ok) "Root shield, OxygenOS whitelists & permissions applied!" else "Root setup: ${res.output}"
                                         }
-                                    }
+                                    },
+                                    onRequestMicPermission = { requestNeededPermissions() },
+                                    onRequestBatteryUnrestricted = { requestIgnoreBatteryOptimizations() },
+                                    onOpenAppSettings = { openAppInfoSettings() }
                                 )
                             }
                         }
@@ -489,7 +592,7 @@ class MainActivity : ComponentActivity() {
                                 .padding(horizontal = 6.dp, vertical = 2.dp)
                         ) {
                             Text(
-                                text = "v1.4",
+                                text = "v1.4.1",
                                 fontFamily = JetBrainsMono,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium,
@@ -560,12 +663,64 @@ class MainActivity : ComponentActivity() {
         remoteChecked: Boolean,
         tsIpConfigured: Boolean,
         btPaired: Boolean,
+        rootAvailable: Boolean?,
         dozeExempt: Boolean,
+        batteryUnrestricted: Boolean,
+        hasMicPerm: Boolean,
         onTogglePower: () -> Unit,
         onToggleMute: () -> Unit,
         onToggleTailscale: () -> Unit,
+        onArmBackgroundMic: () -> Unit,
         onOpenShieldTab: () -> Unit
     ) {
+        if (state.bgMicBlockedHint) {
+            LiquidGlassCard(
+                accentBorder = AmberBorder,
+                onClick = onArmBackgroundMic
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 10.dp)) {
+                        Text(
+                            text = if (!hasMicPerm) "Microphone Permission Required" else "Background Mic Needs 1 Tap",
+                            fontFamily = PlusJakartaSans,
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AmberWarn
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = if (!hasMicPerm)
+                                "Grant microphone access so your PC can capture audio."
+                            else
+                                "Android paused background mic (e.g. after reboot). Tap once to arm Auto On-Demand.",
+                            fontFamily = PlusJakartaSans,
+                            fontSize = 11.5.sp,
+                            color = TextSecondary
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(AmberSoft)
+                            .border(1.dp, AmberBorder, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 11.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = if (!hasMicPerm) "GRANT" else "ARM NOW",
+                            fontFamily = JetBrainsMono,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AmberWarn
+                        )
+                    }
+                }
+            }
+        }
+
         val heroTitle = when {
             !masterChecked -> "BrokenMic OFF"
             state.isYielded -> "Paused · ${state.yieldedBy.ifBlank { "Phone Busy" }}"
@@ -794,7 +949,8 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        // Pre-Emptive Yield & Doze Shield Summary Card
+        // Shield Summary Card (Exact original Root/LSPosed card on rooted phones; Non-Root Shield on standard phones)
+        val isNonRootUi = (rootAvailable == false && !state.hookConfirmedAlive)
         LiquidGlassCard(onClick = onOpenShieldTab) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -806,46 +962,90 @@ class MainActivity : ComponentActivity() {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    val shieldActive = state.hookConfirmedAlive || dozeExempt
-                    Box(
-                        modifier = Modifier
-                            .size(36.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (shieldActive) BioLimeSoft else Color(0x14E8FFF6))
-                            .border(1.dp, if (shieldActive) BioLimeBorder else GlassSubTileBorder, RoundedCornerShape(12.dp)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ShieldVectorIcon(color = if (shieldActive) BioLime else TextSecondary, sizeDp = 17)
-                    }
-                    Column {
-                        Text(
-                            text = "Pre-Emptive Yield & Doze Shield",
-                            fontFamily = PlusJakartaSans,
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = TextPrimary
-                        )
-                        val detail = buildString {
-                            append(if (state.hookConfirmedAlive) "LSPosed verified" else "Enable in Vector/LSPosed")
-                            if (state.lastYieldReleaseUs > 0) {
-                                append(" · ${"%.1f".format(state.lastYieldReleaseUs / 1000.0)} ms release")
-                            } else if (dozeExempt) {
-                                append(" · Doze whitelisted")
-                            }
+                    if (!isNonRootUi) {
+                        val shieldActive = state.hookConfirmedAlive || dozeExempt
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (shieldActive) BioLimeSoft else Color(0x14E8FFF6))
+                                .border(1.dp, if (shieldActive) BioLimeBorder else GlassSubTileBorder, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ShieldVectorIcon(color = if (shieldActive) BioLime else TextSecondary, sizeDp = 17)
                         }
-                        Text(
-                            text = detail,
-                            fontFamily = PlusJakartaSans,
-                            fontSize = 11.5.sp,
-                            color = TextSecondary
-                        )
+                        Column {
+                            Text(
+                                text = "Pre-Emptive Yield & Doze Shield",
+                                fontFamily = PlusJakartaSans,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                            val detail = buildString {
+                                append(if (state.hookConfirmedAlive) "LSPosed verified" else "Enable in Vector/LSPosed")
+                                if (state.lastYieldReleaseUs > 0) {
+                                    append(" · ${"%.1f".format(state.lastYieldReleaseUs / 1000.0)} ms release")
+                                } else if (dozeExempt) {
+                                    append(" · Doze whitelisted")
+                                }
+                            }
+                            Text(
+                                text = detail,
+                                fontFamily = PlusJakartaSans,
+                                fontSize = 11.5.sp,
+                                color = TextSecondary
+                            )
+                        }
+                    } else {
+                        val allReady = batteryUnrestricted && hasMicPerm
+                        Box(
+                            modifier = Modifier
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (allReady) BioLimeSoft else AmberSoft)
+                                .border(1.dp, if (allReady) BioLimeBorder else AmberBorder, RoundedCornerShape(12.dp)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ShieldVectorIcon(color = if (allReady) BioLime else AmberWarn, sizeDp = 17)
+                        }
+                        Column {
+                            Text(
+                                text = "Non-Root Background Shield",
+                                fontFamily = PlusJakartaSans,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = TextPrimary
+                            )
+                            val detail = when {
+                                !hasMicPerm -> "Tap to grant Microphone permission"
+                                !batteryUnrestricted -> "Tap to set Unrestricted Battery for screen-off wake"
+                                state.micFgsArmed -> "Unrestricted battery · BG mic pass armed"
+                                else -> "Unrestricted battery · Ready for Auto On-Demand"
+                            }
+                            Text(
+                                text = detail,
+                                fontFamily = PlusJakartaSans,
+                                fontSize = 11.5.sp,
+                                color = if (allReady) TextSecondary else AmberWarn
+                            )
+                        }
+                    }
+                }
+                val dotColor = if (!isNonRootUi) {
+                    if (state.hookConfirmedAlive) BioLime else if (dozeExempt) BioTeal else TextMuted
+                } else {
+                    when {
+                        !hasMicPerm || !batteryUnrestricted -> AmberWarn
+                        state.micFgsArmed -> BioLime
+                        else -> BioTeal
                     }
                 }
                 Box(
                     modifier = Modifier
                         .size(9.dp)
                         .clip(CircleShape)
-                        .background(if (state.hookConfirmedAlive) BioLime else if (dozeExempt) BioTeal else TextMuted)
+                        .background(dotColor)
                 )
             }
         }
@@ -1019,11 +1219,17 @@ class MainActivity : ComponentActivity() {
         rootAvailable: Boolean?,
         dozeExempt: Boolean,
         rootMsg: String,
+        hasMicPerm: Boolean,
+        batteryUnrestricted: Boolean,
+        overlayGranted: Boolean,
         onCodecChange: (Boolean) -> Unit,
         onHwNsChange: (Boolean) -> Unit,
         onOverlayChange: (Boolean) -> Unit,
         onHapticsChange: (Boolean) -> Unit,
-        onApplyRoot: () -> Unit
+        onApplyRoot: () -> Unit,
+        onRequestMicPermission: () -> Unit,
+        onRequestBatteryUnrestricted: () -> Unit,
+        onOpenAppSettings: () -> Unit
     ) {
         LiquidGlassCard {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -1066,72 +1272,190 @@ class MainActivity : ComponentActivity() {
             }
         }
 
-        LiquidGlassCard {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(
-                    text = "KERNELSU ROOT & VECTOR / LSPOSED",
-                    fontFamily = JetBrainsMono,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 0.6.sp,
-                    color = TextSecondary
-                )
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TelemetryTile(
-                        label = "KERNELSU ROOT",
-                        value = when (rootAvailable) {
-                            true -> "GRANTED"
-                            false -> "NO ROOT"
-                            null -> "CHECKING"
-                        },
-                        valueColor = if (rootAvailable == true) BioLime else TextSecondary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TelemetryTile(
-                        label = "OXYGENOS DOZE",
-                        value = if (dozeExempt) "WHITELISTED" else "STANDARD",
-                        valueColor = if (dozeExempt) BioLime else AmberWarn,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    TelemetryTile(
-                        label = "LSPOSED HOOK",
-                        value = if (state.hookConfirmedAlive) "VERIFIED" else "PENDING",
-                        valueColor = if (state.hookConfirmedAlive) BioTeal else TextSecondary,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TelemetryTile(
-                        label = "YIELD SPEED",
-                        value = if (state.lastYieldReleaseUs > 0)
-                            "${"%.2f".format(state.lastYieldReleaseUs / 1000.0)} ms"
-                        else "Ready",
-                        valueColor = TextPrimary,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                if (rootMsg.isNotBlank()) {
+        val isNonRootUi = (rootAvailable == false && !state.hookConfirmedAlive)
+        if (!isNonRootUi) {
+            LiquidGlassCard {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        text = rootMsg,
+                        text = "KERNELSU ROOT & VECTOR / LSPOSED",
                         fontFamily = JetBrainsMono,
-                        fontSize = 11.sp,
-                        color = BioTeal
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp,
+                        color = TextSecondary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TelemetryTile(
+                            label = "KERNELSU ROOT",
+                            value = when (rootAvailable) {
+                                true -> "GRANTED"
+                                false -> "NO ROOT"
+                                null -> "CHECKING"
+                            },
+                            valueColor = if (rootAvailable == true) BioLime else TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TelemetryTile(
+                            label = "OXYGENOS DOZE",
+                            value = if (dozeExempt) "WHITELISTED" else "STANDARD",
+                            valueColor = if (dozeExempt) BioLime else AmberWarn,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TelemetryTile(
+                            label = "LSPOSED HOOK",
+                            value = if (state.hookConfirmedAlive) "VERIFIED" else "PENDING",
+                            valueColor = if (state.hookConfirmedAlive) BioTeal else TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TelemetryTile(
+                            label = "YIELD SPEED",
+                            value = if (state.lastYieldReleaseUs > 0)
+                                "${"%.2f".format(state.lastYieldReleaseUs / 1000.0)} ms"
+                            else "Ready",
+                            valueColor = TextPrimary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (rootMsg.isNotBlank()) {
+                        Text(
+                            text = rootMsg,
+                            fontFamily = JetBrainsMono,
+                            fontSize = 11.sp,
+                            color = BioTeal
+                        )
+                    }
+
+                    NeonLimePrimaryButton(
+                        text = "Apply 1-Tap KernelSU Optimizations",
+                        onClick = onApplyRoot
                     )
                 }
+            }
+        } else {
+            LiquidGlassCard(
+                accentBorder = if (batteryUnrestricted && hasMicPerm) BioLimeBorder else AmberBorder
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "NON-ROOT BACKGROUND SHIELD",
+                        fontFamily = JetBrainsMono,
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 0.6.sp,
+                        color = TextSecondary
+                    )
 
-                NeonLimePrimaryButton(
-                    text = "Apply 1-Tap KernelSU Optimizations",
-                    onClick = onApplyRoot
-                )
+                    Text(
+                        text = "No root required. Set Battery Mode to Unrestricted so Auto On-Demand wakes smoothly even when your screen is off.",
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 12.sp,
+                        color = TextSecondary
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TelemetryTile(
+                            label = "MIC PERMISSION",
+                            value = if (hasMicPerm) "GRANTED" else "MISSING",
+                            valueColor = if (hasMicPerm) BioLime else AmberWarn,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TelemetryTile(
+                            label = "BATTERY MODE",
+                            value = if (batteryUnrestricted) "UNRESTRICTED" else "OPTIMIZED",
+                            valueColor = if (batteryUnrestricted) BioLime else AmberWarn,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TelemetryTile(
+                            label = "BG MIC PASS",
+                            value = when {
+                                state.micFgsArmed -> "ARMED"
+                                !state.masterOn -> "ON POWER"
+                                else -> "OPEN ONCE"
+                            },
+                            valueColor = when {
+                                state.micFgsArmed -> BioLime
+                                !state.masterOn -> TextSecondary
+                                else -> AmberWarn
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        TelemetryTile(
+                            label = "OVERLAY PILL",
+                            value = if (overlayGranted) "ALLOWED" else "OPTIONAL",
+                            valueColor = if (overlayGranted) BioTeal else TextSecondary,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+
+                    if (!hasMicPerm) {
+                        NeonLimePrimaryButton(
+                            text = "Grant Microphone Permission",
+                            onClick = onRequestMicPermission
+                        )
+                    } else if (!batteryUnrestricted) {
+                        NeonLimePrimaryButton(
+                            text = "Allow Unrestricted Battery (1-Tap)",
+                            onClick = onRequestBatteryUnrestricted
+                        )
+                    } else {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(13.dp))
+                                .background(BioLimeSoft)
+                                .border(1.dp, BioLimeBorder, RoundedCornerShape(13.dp))
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(BioLime)
+                            )
+                            Text(
+                                text = "Android Battery Optimization is Unrestricted — ready for screen-off Auto On-Demand!",
+                                fontFamily = PlusJakartaSans,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = BioLime
+                            )
+                        }
+                    }
+
+                    GlassSecondaryButton(
+                        text = "Open Phone App Battery & Auto-Launch Settings",
+                        onClick = onOpenAppSettings
+                    )
+
+                    Text(
+                        text = "Tip (Samsung / Xiaomi / OnePlus / Realme): In App Settings → Battery choose 'Unrestricted', enable Auto-Launch if shown, and lock BrokenMic in Recent Apps.",
+                        fontFamily = PlusJakartaSans,
+                        fontSize = 11.sp,
+                        color = TextMuted
+                    )
+                }
             }
         }
     }
@@ -1625,6 +1949,28 @@ class MainActivity : ComponentActivity() {
                 fontWeight = FontWeight.Bold,
                 fontSize = 13.5.sp,
                 color = OnBioLime
+            )
+        }
+    }
+
+    @Composable
+    private fun GlassSecondaryButton(text: String, onClick: () -> Unit) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0x12E8FFF6))
+                .border(1.dp, Color(0x28E8FFF6), RoundedCornerShape(16.dp))
+                .clickable(onClick = onClick)
+                .padding(vertical = 12.dp, horizontal = 12.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = text,
+                fontFamily = PlusJakartaSans,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.5.sp,
+                color = TextPrimary
             )
         }
     }

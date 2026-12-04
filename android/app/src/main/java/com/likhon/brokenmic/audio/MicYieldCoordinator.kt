@@ -50,6 +50,10 @@ class MicYieldCoordinator(
     private var modeListener: AudioManager.OnModeChangedListener? = null
     private var telephonyCb: Any? = null
     private var pendingResumeRunnable: Runnable? = null
+    private var pendingSilenceClearRunnable: Runnable? = null
+    @Volatile private var lastSilenceTriggerMs: Long = 0L
+    @Volatile private var silenceHoldUntilMs: Long = 0L
+    @Volatile private var consecutiveSilenceCount: Int = 0
 
     private val staleYieldWatchdog = object : Runnable {
         override fun run() {
@@ -98,12 +102,16 @@ class MicYieldCoordinator(
         } catch (_: Throwable) {}
 
         if (silencedByFramework) {
-            val stillSilenced = try {
-                audioManager.activeRecordingConfigurations.any { it.isClientSilenced }
-            } catch (_: Throwable) { false }
-            if (!stillSilenced) {
-                silencedByFramework = false
-                changed = true
+            val now = System.currentTimeMillis()
+            val canClear = (hookAlive || activeCompetingApps.isNotEmpty()) || now >= silenceHoldUntilMs
+            if (canClear) {
+                val stillSilenced = try {
+                    audioManager.activeRecordingConfigurations.any { it.isClientSilenced }
+                } catch (_: Throwable) { false }
+                if (!stillSilenced) {
+                    silencedByFramework = false
+                    changed = true
+                }
             }
         }
 
@@ -115,24 +123,54 @@ class MicYieldCoordinator(
     private val recordingCallback = object : AudioManager.AudioRecordingCallback() {
         override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
             val silenced = configs.any { it.isClientSilenced }
-            if (silenced != silencedByFramework) {
-                silencedByFramework = silenced
-                if (silenced) {
+            if (silenced) {
+                if (!silencedByFramework) {
+                    silencedByFramework = true
                     onImmediateRelease()
-                    // Safety auto-clear if Android never fires an empty-list callback after we release
-                    mainHandler.postDelayed({
+                    cancelPendingSilenceClear()
+                    // On rooted LSPosed phones, YIELD/RESUME IPC handles exact handoff (1500ms safety fallback).
+                    // On non-rooted phones, stopping our own AudioRecord immediately fires onRecordingConfigChanged([])
+                    // (~20ms later), so we MUST enforce silenceHoldUntilMs (4s -> 8s -> 12s) and ignore the empty
+                    // config callback caused by our own release instead of thrashing while WhatsApp/Camera records.
+                    val now = System.currentTimeMillis()
+                    val delayMs = if (hookAlive || activeCompetingApps.isNotEmpty()) {
+                        silenceHoldUntilMs = 0L
+                        1500L
+                    } else {
+                        if (now - lastSilenceTriggerMs < 25_000L) {
+                            consecutiveSilenceCount = (consecutiveSilenceCount + 1).coerceAtMost(3)
+                        } else {
+                            consecutiveSilenceCount = 1
+                        }
+                        lastSilenceTriggerMs = now
+                        val backoff = 4_000L * consecutiveSilenceCount
+                        silenceHoldUntilMs = now + backoff
+                        backoff
+                    }
+                    val r = Runnable {
                         if (silencedByFramework && activeCompetingApps.isEmpty() && !inCallOrComm) {
                             val stillSilenced = try {
                                 audioManager.activeRecordingConfigurations.any { it.isClientSilenced }
                             } catch (_: Throwable) { false }
                             if (!stillSilenced) {
                                 silencedByFramework = false
+                                silenceHoldUntilMs = 0L
                                 reevaluateYieldState()
                             }
                         }
-                    }, 1500L)
+                    }
+                    pendingSilenceClearRunnable = r
+                    mainHandler.postDelayed(r, delayMs)
+                    reevaluateYieldState()
                 }
-                reevaluateYieldState()
+            } else if (silencedByFramework) {
+                // Ignore empty-config callback immediately following our own release during non-root backoff hold.
+                val now = System.currentTimeMillis()
+                if (hookAlive || activeCompetingApps.isNotEmpty() || now >= silenceHoldUntilMs) {
+                    silencedByFramework = false
+                    silenceHoldUntilMs = 0L
+                    reevaluateYieldState()
+                }
             }
         }
     }
@@ -192,6 +230,7 @@ class MicYieldCoordinator(
         if (!running.compareAndSet(true, false)) return
         mainHandler.removeCallbacks(staleYieldWatchdog)
         cancelPendingResume()
+        cancelPendingSilenceClear()
         try { audioManager.unregisterAudioRecordingCallback(recordingCallback) } catch (_: Throwable) {}
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             try { modeListener?.let { audioManager.removeOnModeChangedListener(it) } } catch (_: Throwable) {}
@@ -200,8 +239,16 @@ class MicYieldCoordinator(
         try { ipcServer?.close() } catch (_: Throwable) {}
         ipcServer = null
         activeCompetingApps.clear()
+        silencedByFramework = false
+        silenceHoldUntilMs = 0L
+        consecutiveSilenceCount = 0
         currentlyYielded = false
         currentYieldReason = ""
+    }
+
+    private fun cancelPendingSilenceClear() {
+        pendingSilenceClearRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingSilenceClearRunnable = null
     }
 
     fun isYielded(): Boolean = currentlyYielded

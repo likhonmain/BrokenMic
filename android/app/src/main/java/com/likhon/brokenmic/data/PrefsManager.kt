@@ -71,6 +71,11 @@ class PrefsManager(context: Context) {
         get() = prefs.getBoolean("haptic_feedback", true)
         set(v) = prefs.edit().putBoolean("haptic_feedback", v).apply()
 
+    /** Cached root detection flag so rooted devices strictly keep the original LSPosed standby path. */
+    var rootDetectedCached: Boolean
+        get() = prefs.getBoolean("root_detected_cached", false)
+        set(v) = prefs.edit().putBoolean("root_detected_cached", v).apply()
+
     fun applyPairingJson(jsonStr: String): Boolean {
         return try {
             val obj = JSONObject(jsonStr.trim())

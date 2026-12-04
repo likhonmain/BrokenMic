@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Deep Liquid Obsidian Backdrop -->
+    <path
+        android:pathData="M0,0h108v108h-108z"
+        android:fillColor="#070D11" />
+    <!-- Soft Neon Bio-Lime Overhead Glow -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="64"
+                android:centerY="28"
+                android:gradientRadius="68">
+                <item android:color="#3CA3FF3C" android:offset="0.0" />
+                <item android:color="#1A2DD4BF" android:offset="0.52" />
+                <item android:color="#00070D11" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Subtle Cool Bio-Teal Bottom Glow -->
+    <path android:pathData="M0,0h108v108h-108z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="32"
+                android:centerY="88"
+                android:gradientRadius="56">
+                <item android:color="#282DD4BF" android:offset="0.0" />
+                <item android:color="#00070D11" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+</vector>

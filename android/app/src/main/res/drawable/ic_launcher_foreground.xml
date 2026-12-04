@@ -1,0 +1,70 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle Frosted Glass Outer Halo Ring (safely inside 66dp adaptive mask) -->
+    <path
+        android:pathData="M54,23 A31,31 0 1,0 54,85 A31,31 0 1,0 54,23 Z"
+        android:fillColor="#12A3FF3C"
+        android:strokeWidth="1.6"
+        android:strokeColor="#52A3FF3C" />
+
+    <!-- Subtle Left & Right Wireless Sound Wave Arcs -->
+    <path
+        android:pathData="M33,44 A16,16 0 0,0 33,60"
+        android:strokeWidth="2.4"
+        android:strokeColor="#552DD4BF"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M75,44 A16,16 0 0,1 75,60"
+        android:strokeWidth="2.4"
+        android:strokeColor="#552DD4BF"
+        android:strokeLineCap="round" />
+
+    <!-- Neon Bio-Lime Microphone Capsule -->
+    <path android:pathData="M46.5,38 A7.5,7.5 0 0,1 61.5,38 L61.5,53.5 A7.5,7.5 0 0,1 46.5,53.5 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="46.5"
+                android:startY="30"
+                android:endX="61.5"
+                android:endY="61">
+                <item android:color="#C3FF6A" android:offset="0.0" />
+                <item android:color="#A3FF3C" android:offset="0.55" />
+                <item android:color="#49E59A" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Specular Capsule Reflection Line -->
+    <path
+        android:pathData="M50.5,37.5 L50.5,45"
+        android:strokeWidth="2"
+        android:strokeColor="#66FFFFFF"
+        android:strokeLineCap="round" />
+
+    <!-- Bio-Teal U-Cradle -->
+    <path
+        android:pathData="M39.5,52 A14.5,14.5 0 0,0 68.5,52"
+        android:strokeWidth="3.6"
+        android:strokeColor="#2DD4BF"
+        android:strokeLineCap="round" />
+
+    <!-- Stem -->
+    <path
+        android:pathData="M54,66.5 L54,75"
+        android:strokeWidth="3.6"
+        android:strokeColor="#2DD4BF"
+        android:strokeLineCap="round" />
+
+    <!-- Neon Bio-Lime Base Bar -->
+    <path
+        android:pathData="M45,75.5 L63,75.5"
+        android:strokeWidth="3.8"
+        android:strokeColor="#A3FF3C"
+        android:strokeLineCap="round" />
+</vector>

@@ -16,7 +16,9 @@ class BootReceiver : BroadcastReceiver() {
         BleBeaconScanner.startPassiveScan(context)
         try {
             context.startForegroundService(
-                Intent(context, BrokenMicService::class.java).setAction(BrokenMicService.ACTION_START_MASTER)
+                Intent(context, BrokenMicService::class.java)
+                    .setAction(BrokenMicService.ACTION_START_MASTER)
+                    .putExtra(BrokenMicService.EXTRA_FROM_USER_ACTION, false)
             )
         } catch (_: Throwable) {}
     }

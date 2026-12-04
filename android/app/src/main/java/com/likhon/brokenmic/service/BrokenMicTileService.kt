@@ -31,6 +31,7 @@ class BrokenMicTileService : TileService() {
 
         val intent = Intent(this, BrokenMicService::class.java).apply {
             action = if (turnOn) BrokenMicService.ACTION_START_MASTER else BrokenMicService.ACTION_STOP_MASTER
+            if (turnOn) putExtra(BrokenMicService.EXTRA_FROM_USER_ACTION, true)
         }
         try {
             if (turnOn) startForegroundService(intent) else startService(intent)
