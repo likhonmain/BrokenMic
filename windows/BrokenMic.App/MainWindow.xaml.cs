@@ -1,8 +1,10 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
@@ -29,12 +31,31 @@ public partial class MainWindow : Window
     private readonly double[] _visDisplay = new double[28];
     private readonly double[] _visTarget = new double[28];
     private readonly DispatcherTimer _animTimer;
+    private readonly DispatcherTimer _configSaveTimer;
+    private readonly Dictionary<string, PhoneCardView> _phoneCards = new(StringComparer.Ordinal);
 
     private bool _loadingUi = true;
     private bool _allowClose;
+    private bool _configDirty;
+    private int _netRefreshRunning;
+    private string _lastQrPayload = "";
     private bool _pulseRunning;
     private Storyboard? _pulseStoryboard;
     private MicIndicatorState _lastIndicatorState = MicIndicatorState.Disconnected;
+
+    private sealed class PhoneCardView
+    {
+        public required Border Card { get; init; }
+        public required Border IconBox { get; init; }
+        public required TextBlock IconGlyph { get; init; }
+        public required TextBlock NameText { get; init; }
+        public required Border StatusBadge { get; init; }
+        public required TextBlock StatusBadgeText { get; init; }
+        public required TextBlock MetaText { get; init; }
+        public required System.Windows.Controls.Button UseNowBtn { get; init; }
+        public required TextBlock PrimaryBadge { get; init; }
+        public required System.Windows.Controls.Button SetPrimaryBtn { get; init; }
+    }
 
     private static readonly WpfBrush BrandBrush = new SolidColorBrush(WpfColor.FromRgb(163, 255, 60));   // Neon Bio-Lime (#A3FF3C)
     private static readonly WpfBrush SageBrush = new SolidColorBrush(WpfColor.FromRgb(45, 212, 191));    // Bio-Teal (#2DD4BF)
@@ -64,12 +85,22 @@ public partial class MainWindow : Window
         };
         _animTimer.Tick += (_, _) => StepVisualizerFrame();
 
+        _configSaveTimer = new DispatcherTimer
+        {
+            Interval = TimeSpan.FromMilliseconds(250)
+        };
+        _configSaveTimer.Tick += (_, _) => FlushPendingConfigSave();
+
         Loaded += MainWindow_Loaded;
         SourceInitialized += MainWindow_SourceInitialized;
         IsVisibleChanged += (_, _) =>
         {
             if (IsVisible) _animTimer.Start();
-            else _animTimer.Stop();
+            else
+            {
+                _animTimer.Stop();
+                FlushPendingConfigSave();
+            }
         };
     }
 
@@ -191,22 +222,34 @@ public partial class MainWindow : Window
     private void MainWindow_Loaded(object sender, RoutedEventArgs e)
     {
         _loadingUi = true;
-        var cfg = _orchestrator.Config;
-        ModeAutoRadio.IsChecked = cfg.CaptureMode == CaptureMode.AutoOnDemand;
-        ModeAlwaysRadio.IsChecked = cfg.CaptureMode == CaptureMode.AlwaysActive;
-        GainSlider.Value = cfg.InputGain;
-        GainValueText.Text = $"{cfg.InputGain:F1}x";
-        HighPassCheck.IsChecked = cfg.EnableHighPassFilter;
-        NoiseGateCheck.IsChecked = cfg.EnableNoiseGate;
-        HudEnabledCheck.IsChecked = cfg.EnableFloatingHud;
-        DockNearTrayCheck.IsChecked = cfg.DockNearTray;
-        StartWithWinCheck.IsChecked = cfg.StartWithWindows;
-        StartMenuPinCheck.IsChecked = NativeMethods.IsStartMenuShortcutPresent();
+        try
+        {
+            var cfg = _orchestrator.Config;
+            float clampedGain = float.IsNaN(cfg.InputGain) || float.IsInfinity(cfg.InputGain)
+                ? 1.0f
+                : Math.Clamp(cfg.InputGain, (float)GainSlider.Minimum, (float)GainSlider.Maximum);
+            clampedGain = MathF.Round(clampedGain, 1);
 
-        UpdateRawVoiceBadge();
-        RefreshVirtualMicStatus();
-        RefreshNetworkAndQr();
-        _loadingUi = false;
+            ModeAutoRadio.IsChecked = cfg.CaptureMode == CaptureMode.AutoOnDemand;
+            ModeAlwaysRadio.IsChecked = cfg.CaptureMode == CaptureMode.AlwaysActive;
+            GainSlider.Value = clampedGain;
+            GainValueText.Text = $"{clampedGain:F1}x";
+            HighPassCheck.IsChecked = cfg.EnableHighPassFilter;
+            NoiseGateCheck.IsChecked = cfg.EnableNoiseGate;
+            HudEnabledCheck.IsChecked = cfg.EnableFloatingHud;
+            DockNearTrayCheck.IsChecked = cfg.DockNearTray;
+            StartWithWinCheck.IsChecked = cfg.StartWithWindows;
+            StartMenuPinCheck.IsChecked = NativeMethods.IsStartMenuShortcutPresent();
+
+            UpdateRawVoiceBadge();
+            SafeRefreshVirtualMicStatus();
+            UpdateNetInfoLabel();
+            TriggerRefreshNetworkAndQr();
+        }
+        finally
+        {
+            _loadingUi = false;
+        }
 
         UpdateFromSnapshot(_orchestrator.GetSnapshot());
         _animTimer.Start();
@@ -214,6 +257,7 @@ public partial class MainWindow : Window
 
     public void ForceExit()
     {
+        FlushPendingConfigSave();
         _allowClose = true;
         _animTimer.Stop();
         Close();
@@ -221,6 +265,7 @@ public partial class MainWindow : Window
 
     private void Window_Closing(object? sender, CancelEventArgs e)
     {
+        FlushPendingConfigSave();
         if (!_allowClose)
         {
             e.Cancel = true;
@@ -240,6 +285,7 @@ public partial class MainWindow : Window
 
         StackPanel activePanel;
         TranslateTransform slide;
+        bool isConnectTab = false;
         if (TabAudioRadio.IsChecked == true)
         {
             activePanel = AudioPanel;
@@ -249,7 +295,7 @@ public partial class MainWindow : Window
         {
             activePanel = ConnectPanel;
             slide = ConnectSlide;
-            RefreshNetworkAndQr();
+            isConnectTab = true;
         }
         else
         {
@@ -257,6 +303,8 @@ public partial class MainWindow : Window
             slide = OverviewSlide;
         }
 
+        // Always reveal and animate the selected tab FIRST so any background refresh
+        // can never leave a tab blank or stuck collapsed.
         activePanel.Visibility = Visibility.Visible;
         activePanel.Opacity = 0;
         slide.Y = 6;
@@ -271,6 +319,21 @@ public partial class MainWindow : Window
         };
         activePanel.BeginAnimation(OpacityProperty, fade);
         slide.BeginAnimation(TranslateTransform.YProperty, move);
+
+        if (isConnectTab)
+        {
+            _loadingUi = true;
+            try
+            {
+                StartMenuPinCheck.IsChecked = NativeMethods.IsStartMenuShortcutPresent();
+            }
+            finally
+            {
+                _loadingUi = false;
+            }
+            UpdateNetInfoLabel();
+            TriggerRefreshNetworkAndQr();
+        }
     }
 
     public void UpdateFromSnapshot(LiveTelemetrySnapshot snap)
@@ -378,7 +441,7 @@ public partial class MainWindow : Window
             ? $"DEC {snap.DecodeMs:F2}ms · ENC {snap.PhoneEncodeUs / 1000.0:F2}ms"
             : "";
 
-        RebuildPhonesList(snap.ConnectedPhones);
+        SyncPhonesList(snap.ConnectedPhones);
         UpdateNetInfoLabel();
     }
 
@@ -400,140 +463,208 @@ public partial class MainWindow : Window
         }
     }
 
-    private void RebuildPhonesList(List<ConnectedPhoneInfo> phones)
+    /// <summary>
+    /// Updates connected phone cards IN PLACE so telemetry ticks (every 150ms) never destroy
+    /// Use Now / Set Primary buttons mid-click between MouseDown and MouseUp.
+    /// </summary>
+    private void SyncPhonesList(List<ConnectedPhoneInfo> phones)
     {
-        PhonesListPanel.Children.Clear();
         NoPhonesHint.Visibility = phones.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        var presentIds = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var phone in phones)
+            presentIds.Add(phone.DeviceId);
+
+        // Remove only phones that actually disconnected
+        var staleIds = _phoneCards.Keys.Where(id => !presentIds.Contains(id)).ToList();
+        foreach (var id in staleIds)
+        {
+            PhonesListPanel.Children.Remove(_phoneCards[id].Card);
+            _phoneCards.Remove(id);
+        }
+
+        var brandSoft = (WpfBrush)FindResource("BrushBrandSoft");
+        var wellRecessed = (WpfBrush)FindResource("BrushWellRecessed");
+        var brandBorder = (WpfBrush)FindResource("BrushBrandBorder");
+        var hairline = (WpfBrush)FindResource("BrushHairline");
+        var sageSoft = (WpfBrush)FindResource("BrushSageSoft");
+        var inactiveIconBg = new SolidColorBrush(WpfColor.FromArgb(20, 232, 255, 246));
+        var inactiveBadgeBg = new SolidColorBrush(WpfColor.FromArgb(18, 250, 248, 245));
 
         foreach (var phone in phones)
         {
-            var card = new Border
+            if (!_phoneCards.TryGetValue(phone.DeviceId, out var view))
             {
-                Background = phone.IsActive
-                    ? (WpfBrush)FindResource("BrushBrandSoft")
-                    : (WpfBrush)FindResource("BrushWellRecessed"),
-                BorderBrush = phone.IsActive
-                    ? (WpfBrush)FindResource("BrushBrandBorder")
-                    : (WpfBrush)FindResource("BrushHairline"),
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(12),
-                Padding = new Thickness(11, 9, 11, 9),
-                Margin = new Thickness(0, 0, 0, 6)
-            };
+                view = CreatePhoneCardView(phone.DeviceId);
+                _phoneCards[phone.DeviceId] = view;
+                PhonesListPanel.Children.Add(view.Card);
+            }
 
-            var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            view.Card.Background = phone.IsActive ? brandSoft : wellRecessed;
+            view.Card.BorderBrush = phone.IsActive ? brandBorder : hairline;
 
-            // Phone glyph icon tile
-            var iconBox = new Border
-            {
-                Width = 30,
-                Height = 30,
-                CornerRadius = new CornerRadius(9),
-                Background = phone.IsActive ? BrandBrush : new SolidColorBrush(WpfColor.FromArgb(20, 232, 255, 246)),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 10, 0),
-                Child = new TextBlock
-                {
-                    Text = phone.IsActive ? "●" : "○",
-                    Foreground = phone.IsActive ? OnBrandBrush : MutedBrush,
-                    FontSize = 11,
-                    HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
-                    VerticalAlignment = VerticalAlignment.Center
-                }
-            };
-            Grid.SetColumn(iconBox, 0);
-            grid.Children.Add(iconBox);
+            view.IconBox.Background = phone.IsActive ? BrandBrush : inactiveIconBg;
+            view.IconGlyph.Text = phone.IsActive ? "●" : "○";
+            view.IconGlyph.Foreground = phone.IsActive ? OnBrandBrush : MutedBrush;
 
-            var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var titleRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
-            titleRow.Children.Add(new TextBlock
-            {
-                Text = phone.DeviceName,
-                Foreground = (WpfBrush)FindResource("BrushTextPrimary"),
-                FontWeight = FontWeights.SemiBold,
-                FontSize = 13
-            });
-
-            var badgeBorder = new Border
-            {
-                Background = phone.IsActive ? (WpfBrush)FindResource("BrushSageSoft") : new SolidColorBrush(WpfColor.FromArgb(18, 250, 248, 245)),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(6, 1.5, 6, 1.5),
-                Margin = new Thickness(7, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock
-                {
-                    Text = phone.IsActive ? "ACTIVE" : "STANDBY",
-                    FontFamily = (System.Windows.Media.FontFamily)FindResource("FontMono"),
-                    FontSize = 9,
-                    FontWeight = FontWeights.SemiBold,
-                    Foreground = phone.IsActive ? SageBrush : MutedBrush
-                }
-            };
-            titleRow.Children.Add(badgeBorder);
-            mid.Children.Add(titleRow);
+            view.NameText.Text = phone.DeviceName;
+            view.StatusBadge.Background = phone.IsActive ? sageSoft : inactiveBadgeBg;
+            view.StatusBadgeText.Text = phone.IsActive ? "ACTIVE" : "STANDBY";
+            view.StatusBadgeText.Foreground = phone.IsActive ? SageBrush : MutedBrush;
 
             string bat = phone.BatteryPct >= 0 ? $" · {phone.BatteryPct}%" : "";
             string yieldTxt = phone.IsYielded ? $" · Yielded ({phone.YieldedBy})" : "";
-            mid.Children.Add(new TextBlock
-            {
-                Text = $"{ProtocolConstants.TransportShortName(phone.Transport)} · {phone.RttMs:F0} ms{bat}{yieldTxt}",
-                FontFamily = (System.Windows.Media.FontFamily)FindResource("FontMono"),
-                Foreground = (WpfBrush)FindResource("BrushTextSecondary"),
-                FontSize = 10.5,
-                Margin = new Thickness(0, 2, 0, 0)
-            });
-            Grid.SetColumn(mid, 1);
-            grid.Children.Add(mid);
+            view.MetaText.Text = $"{ProtocolConstants.TransportShortName(phone.Transport)} · {phone.RttMs:F0} ms{bat}{yieldTxt}";
 
-            var right = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            if (!phone.IsActive)
-            {
-                var useBtn = new System.Windows.Controls.Button
-                {
-                    Content = "Use Now",
-                    Style = (Style)FindResource("PebbleSecondaryBtn"),
-                    Padding = new Thickness(10, 4, 10, 4),
-                    Margin = new Thickness(6, 0, 0, 0)
-                };
-                string id = phone.DeviceId;
-                useBtn.Click += (_, _) => _orchestrator.SwitchActivePhone(id);
-                right.Children.Add(useBtn);
-            }
-            if (phone.IsPrimary)
-            {
-                right.Children.Add(new TextBlock
-                {
-                    Text = "★ Primary",
-                    FontFamily = (System.Windows.Media.FontFamily)FindResource("FontMono"),
-                    FontSize = 10.5,
-                    Foreground = BrandBrush,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(8, 0, 0, 0)
-                });
-            }
-            else if (phones.Count > 1)
-            {
-                var starBtn = new System.Windows.Controls.Button
-                {
-                    Content = "★ Primary",
-                    Style = (Style)FindResource("PebbleSecondaryBtn"),
-                    Padding = new Thickness(9, 4, 9, 4),
-                    Margin = new Thickness(6, 0, 0, 0)
-                };
-                string id = phone.DeviceId;
-                starBtn.Click += (_, _) => _orchestrator.SetPrimaryPhone(id);
-                right.Children.Add(starBtn);
-            }
-
-            Grid.SetColumn(right, 2);
-            grid.Children.Add(right);
-            card.Child = grid;
-            PhonesListPanel.Children.Add(card);
+            view.UseNowBtn.Visibility = phone.IsActive ? Visibility.Collapsed : Visibility.Visible;
+            view.PrimaryBadge.Visibility = phone.IsPrimary ? Visibility.Visible : Visibility.Collapsed;
+            view.SetPrimaryBtn.Visibility = phone.IsPrimary ? Visibility.Collapsed : Visibility.Visible;
         }
+    }
+
+    private PhoneCardView CreatePhoneCardView(string deviceId)
+    {
+        var card = new Border
+        {
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(12),
+            Padding = new Thickness(11, 9, 11, 9),
+            Margin = new Thickness(0, 0, 0, 6)
+        };
+
+        var grid = new Grid();
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var iconGlyph = new TextBlock
+        {
+            FontSize = 11,
+            HorizontalAlignment = System.Windows.HorizontalAlignment.Center,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var iconBox = new Border
+        {
+            Width = 30,
+            Height = 30,
+            CornerRadius = new CornerRadius(9),
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
+            Child = iconGlyph
+        };
+        Grid.SetColumn(iconBox, 0);
+        grid.Children.Add(iconBox);
+
+        var mid = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+        var titleRow = new StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        var nameText = new TextBlock
+        {
+            Foreground = (WpfBrush)FindResource("BrushTextPrimary"),
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 13,
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        titleRow.Children.Add(nameText);
+
+        var statusBadgeText = new TextBlock
+        {
+            FontFamily = (System.Windows.Media.FontFamily)FindResource("FontMono"),
+            FontSize = 9,
+            FontWeight = FontWeights.SemiBold
+        };
+        var statusBadge = new Border
+        {
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(6, 1.5, 6, 1.5),
+            Margin = new Thickness(7, 0, 0, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = statusBadgeText
+        };
+        titleRow.Children.Add(statusBadge);
+        mid.Children.Add(titleRow);
+
+        var metaText = new TextBlock
+        {
+            FontFamily = (System.Windows.Media.FontFamily)FindResource("FontMono"),
+            Foreground = (WpfBrush)FindResource("BrushTextSecondary"),
+            FontSize = 10.5,
+            Margin = new Thickness(0, 2, 0, 0),
+            TextTrimming = TextTrimming.CharacterEllipsis
+        };
+        mid.Children.Add(metaText);
+        Grid.SetColumn(mid, 1);
+        grid.Children.Add(mid);
+
+        var right = new StackPanel
+        {
+            Orientation = System.Windows.Controls.Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+
+        var useBtn = new System.Windows.Controls.Button
+        {
+            Content = "Use Now",
+            ToolTip = "Switch active microphone immediately to this phone",
+            Style = (Style)FindResource("PebbleSecondaryBtn"),
+            Padding = new Thickness(10, 4, 10, 4),
+            Margin = new Thickness(4, 0, 0, 0)
+        };
+        useBtn.Click += (_, _) =>
+        {
+            _orchestrator.SwitchActivePhone(deviceId);
+            UpdateFromSnapshot(_orchestrator.GetSnapshot());
+        };
+        right.Children.Add(useBtn);
+
+        var primaryBadge = new TextBlock
+        {
+            Text = "★ Primary",
+            FontFamily = (System.Windows.Media.FontFamily)FindResource("FontMono"),
+            FontSize = 10.5,
+            Foreground = BrandBrush,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(8, 0, 0, 0)
+        };
+        right.Children.Add(primaryBadge);
+
+        var setPrimaryBtn = new System.Windows.Controls.Button
+        {
+            Content = "☆ Primary",
+            ToolTip = "Set as preferred primary phone and switch to it now",
+            Style = (Style)FindResource("PebbleSecondaryBtn"),
+            Padding = new Thickness(9, 4, 9, 4),
+            Margin = new Thickness(6, 0, 0, 0)
+        };
+        setPrimaryBtn.Click += (_, _) =>
+        {
+            _orchestrator.SetPrimaryPhone(deviceId);
+            UpdateFromSnapshot(_orchestrator.GetSnapshot());
+        };
+        right.Children.Add(setPrimaryBtn);
+
+        Grid.SetColumn(right, 2);
+        grid.Children.Add(right);
+        card.Child = grid;
+
+        return new PhoneCardView
+        {
+            Card = card,
+            IconBox = iconBox,
+            IconGlyph = iconGlyph,
+            NameText = nameText,
+            StatusBadge = statusBadge,
+            StatusBadgeText = statusBadgeText,
+            MetaText = metaText,
+            UseNowBtn = useBtn,
+            PrimaryBadge = primaryBadge,
+            SetPrimaryBtn = setPrimaryBtn
+        };
+    }
+
+    private void SafeRefreshVirtualMicStatus()
+    {
+        try { RefreshVirtualMicStatus(); }
+        catch { }
     }
 
     private void RefreshVirtualMicStatus()
@@ -579,30 +710,99 @@ public partial class MainWindow : Window
         RawSignalPillText.Foreground = raw ? SageBrush : BrandBrush;
     }
 
-    private void RefreshNetworkAndQr()
+    /// <summary>
+    /// Preloads QRCoder.dll while the launching executable is guaranteed present on disk,
+    /// preventing single-file FileNotFoundException if the exe is later moved while running.
+    /// </summary>
+    public static void PreloadQrAssembly()
     {
-        _orchestrator.RefreshNetworkInfo();
-        string json = _orchestrator.BuildPairingPayloadJson();
-        try
-        {
-            using var gen = new QRCodeGenerator();
-            using var data = gen.CreateQrCode(json, QRCodeGenerator.ECCLevel.M);
-            using var png = new PngByteQRCode(data);
-            // Deep obsidian modules on soft mint-white background (#070D11 on #EFFBF5)
-            byte[] bytes = png.GetGraphic(8, [0x07, 0x0D, 0x11, 0xFF], [0xEF, 0xFB, 0xF5, 0xFF], drawQuietZones: false);
-            var img = new BitmapImage();
-            using (var ms = new MemoryStream(bytes))
-            {
-                img.BeginInit();
-                img.CacheOption = BitmapCacheOption.OnLoad;
-                img.StreamSource = ms;
-                img.EndInit();
-            }
-            QrImage.Source = img;
-        }
+        try { _ = TryRenderQrPngBytes("{\"preload\":true}"); }
         catch { }
+    }
 
-        UpdateNetInfoLabel();
+    /// <summary>
+    /// Isolated with NoInlining so a missing/unreachable QRCoder.dll can never trigger a JIT
+    /// FileNotFoundException inside MainWindow_Loaded or NavTab_Changed.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static byte[]? TryRenderQrPngBytes(string payloadJson)
+    {
+        using var gen = new QRCodeGenerator();
+        using var data = gen.CreateQrCode(payloadJson, QRCodeGenerator.ECCLevel.M);
+        using var png = new PngByteQRCode(data);
+        // Deep obsidian modules on soft mint-white background (#070D11 on #EFFBF5)
+        return png.GetGraphic(8, [0x07, 0x0D, 0x11, 0xFF], [0xEF, 0xFB, 0xF5, 0xFF], drawQuietZones: false);
+    }
+
+    private void TriggerRefreshNetworkAndQr()
+    {
+        if (Interlocked.CompareExchange(ref _netRefreshRunning, 1, 0) != 0)
+            return;
+
+        bool needsInitialQr = QrImage.Source == null;
+        string lastPayload = _lastQrPayload;
+
+        _ = Task.Run(() =>
+        {
+            string json = "";
+            byte[]? qrBytes = null;
+            bool qrChanged = false;
+            try
+            {
+                json = _orchestrator.BuildPairingPayloadJson();
+                if (!string.Equals(json, lastPayload, StringComparison.Ordinal) || needsInitialQr)
+                {
+                    qrChanged = true;
+                    try
+                    {
+                        qrBytes = TryRenderQrPngBytes(json);
+                    }
+                    catch
+                    {
+                        qrBytes = null;
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                Interlocked.Exchange(ref _netRefreshRunning, 0);
+            }
+
+            Dispatcher.BeginInvoke(() =>
+            {
+                UpdateNetInfoLabel();
+                if (!qrChanged) return;
+
+                if (qrBytes != null && qrBytes.Length > 0)
+                {
+                    try
+                    {
+                        var img = new BitmapImage();
+                        using (var ms = new MemoryStream(qrBytes))
+                        {
+                            img.BeginInit();
+                            img.CacheOption = BitmapCacheOption.OnLoad;
+                            img.StreamSource = ms;
+                            img.EndInit();
+                            img.Freeze();
+                        }
+                        QrImage.Source = img;
+                        QrImage.Visibility = Visibility.Visible;
+                        QrFallbackText.Visibility = Visibility.Collapsed;
+                        _lastQrPayload = json;
+                        return;
+                    }
+                    catch { }
+                }
+
+                if (QrImage.Source == null)
+                {
+                    QrImage.Visibility = Visibility.Collapsed;
+                    QrFallbackText.Visibility = Visibility.Visible;
+                }
+            });
+        });
     }
 
     private void UpdateNetInfoLabel()
@@ -643,19 +843,55 @@ public partial class MainWindow : Window
     private void ResetGainBtn_Click(object sender, RoutedEventArgs e)
     {
         GainSlider.Value = 1.0;
+        ApplyDspSettingsFromUi(saveImmediately: true);
+    }
+
+    private void GainSlider_DragCompleted(object sender, DragCompletedEventArgs e)
+    {
+        if (_loadingUi) return;
+        ApplyDspSettingsFromUi(saveImmediately: true);
     }
 
     private void DspSetting_Changed(object sender, RoutedEventArgs e)
     {
         if (_loadingUi) return;
-        _orchestrator.Config.InputGain = (float)GainSlider.Value;
-        GainValueText.Text = $"{_orchestrator.Config.InputGain:F1}x";
+        bool isSliderDrag = ReferenceEquals(sender, GainSlider);
+        ApplyDspSettingsFromUi(saveImmediately: !isSliderDrag);
+    }
+
+    private void ApplyDspSettingsFromUi(bool saveImmediately)
+    {
+        float gain = MathF.Round(
+            Math.Clamp((float)GainSlider.Value, (float)GainSlider.Minimum, (float)GainSlider.Maximum),
+            1);
+        _orchestrator.Config.InputGain = gain;
+        GainValueText.Text = $"{gain:F1}x";
         _orchestrator.Config.EnableNoiseSuppression = false;
         _orchestrator.Config.EnableHighPassFilter = HighPassCheck.IsChecked == true;
         _orchestrator.Config.EnableNoiseGate = NoiseGateCheck.IsChecked == true;
-        _orchestrator.Config.Save();
         _orchestrator.ApplyDspConfig();
         UpdateRawVoiceBadge();
+
+        if (saveImmediately)
+        {
+            _configSaveTimer.Stop();
+            _configDirty = false;
+            _orchestrator.Config.Save();
+        }
+        else
+        {
+            _configDirty = true;
+            _configSaveTimer.Stop();
+            _configSaveTimer.Start();
+        }
+    }
+
+    private void FlushPendingConfigSave()
+    {
+        _configSaveTimer.Stop();
+        if (!_configDirty) return;
+        _configDirty = false;
+        _orchestrator.Config.Save();
     }
 
     private void UiPref_Changed(object sender, RoutedEventArgs e)
@@ -716,8 +952,9 @@ public partial class MainWindow : Window
 
     private void RefreshNetBtn_Click(object sender, RoutedEventArgs e)
     {
-        RefreshVirtualMicStatus();
-        RefreshNetworkAndQr();
+        SafeRefreshVirtualMicStatus();
+        _lastQrPayload = "";
+        TriggerRefreshNetworkAndQr();
     }
 
     private void CopyPairingBtn_Click(object sender, RoutedEventArgs e)

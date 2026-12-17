@@ -11,11 +11,17 @@ namespace BrokenMic.Core.Audio;
 /// </summary>
 public sealed class DspProcessor : IDisposable
 {
-    public bool EnableHighPass { get; set; } = false;
-    public bool EnableNoiseSuppression { get; set; } = false;
-    public bool EnableNoiseGate { get; set; } = false;
-    public float NoiseGateThresholdDb { get; set; } = -48f;
-    public float Gain { get; set; } = 1.0f;
+    private volatile bool _enableHighPass = false;
+    private volatile bool _enableNoiseSuppression = false;
+    private volatile bool _enableNoiseGate = false;
+    private volatile float _noiseGateThresholdDb = -48f;
+    private volatile float _gain = 1.0f;
+
+    public bool EnableHighPass { get => _enableHighPass; set => _enableHighPass = value; }
+    public bool EnableNoiseSuppression { get => _enableNoiseSuppression; set => _enableNoiseSuppression = value; }
+    public bool EnableNoiseGate { get => _enableNoiseGate; set => _enableNoiseGate = value; }
+    public float NoiseGateThresholdDb { get => _noiseGateThresholdDb; set => _noiseGateThresholdDb = value; }
+    public float Gain { get => _gain; set => _gain = value; }
 
     // 80 Hz 2nd-order Butterworth HPF @ 48 kHz
     private readonly float _b0, _b1, _b2, _a1, _a2;

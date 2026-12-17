@@ -371,17 +371,20 @@
                 <Setter Property="Height" Value="24"/>
                 <Setter Property="VerticalAlignment" Value="Center"/>
                 <Setter Property="Cursor" Value="Hand"/>
+                <Setter Property="IsMoveToPointEnabled" Value="True"/>
                 <Setter Property="Template">
                     <Setter.Value>
                         <ControlTemplate TargetType="Slider">
-                            <Grid VerticalAlignment="Center">
-                                <Border Height="5" CornerRadius="2.5" Background="#24E8FFF6" VerticalAlignment="Center"/>
-                                <Track x:Name="PART_Track">
+                            <Grid Height="24" Background="Transparent" VerticalAlignment="Center">
+                                <Border Height="5" CornerRadius="2.5" Background="#24E8FFF6" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                                <Track x:Name="PART_Track" Height="24" VerticalAlignment="Center">
                                     <Track.DecreaseRepeatButton>
                                         <RepeatButton Command="Slider.DecreaseLarge" Focusable="False">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="5" CornerRadius="2.5" Background="{StaticResource BrushBrandGradient}"/>
+                                                    <Grid Height="24" Background="Transparent">
+                                                        <Border Height="5" CornerRadius="2.5" VerticalAlignment="Center" Background="{StaticResource BrushBrandGradient}"/>
+                                                    </Grid>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>
@@ -390,20 +393,24 @@
                                         <RepeatButton Command="Slider.IncreaseLarge" Focusable="False">
                                             <RepeatButton.Template>
                                                 <ControlTemplate TargetType="RepeatButton">
-                                                    <Border Height="5" Background="Transparent"/>
+                                                    <Grid Height="24" Background="Transparent">
+                                                        <Border Height="5" VerticalAlignment="Center" Background="Transparent"/>
+                                                    </Grid>
                                                 </ControlTemplate>
                                             </RepeatButton.Template>
                                         </RepeatButton>
                                     </Track.IncreaseRepeatButton>
                                     <Track.Thumb>
-                                        <Thumb Width="17" Height="17">
+                                        <Thumb Width="22" Height="22">
                                             <Thumb.Template>
                                                 <ControlTemplate TargetType="Thumb">
-                                                    <Ellipse x:Name="Ring" Fill="#071204" Stroke="{StaticResource BrushBrand}" StrokeThickness="2.5">
-                                                        <Ellipse.Effect>
-                                                            <DropShadowEffect Color="#A3FF3C" BlurRadius="10" ShadowDepth="0" Opacity="0.55"/>
-                                                        </Ellipse.Effect>
-                                                    </Ellipse>
+                                                    <Grid Width="22" Height="22" Background="Transparent">
+                                                        <Ellipse x:Name="Ring" Width="17" Height="17" Fill="#071204" Stroke="{StaticResource BrushBrand}" StrokeThickness="2.5">
+                                                            <Ellipse.Effect>
+                                                                <DropShadowEffect Color="#A3FF3C" BlurRadius="10" ShadowDepth="0" Opacity="0.55"/>
+                                                            </Ellipse.Effect>
+                                                        </Ellipse>
+                                                    </Grid>
                                                     <ControlTemplate.Triggers>
                                                         <Trigger Property="IsMouseOver" Value="True">
                                                             <Setter TargetName="Ring" Property="StrokeThickness" Value="3.5"/>

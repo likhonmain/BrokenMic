@@ -5,6 +5,8 @@ namespace BrokenMic.Core.Config;
 
 public sealed class AppConfig
 {
+    private static readonly object SaveLock = new();
+
     public string PcId { get; set; } = Guid.NewGuid().ToString("N")[..12];
     public bool MasterEnabled { get; set; } = true;
     public CaptureMode CaptureMode { get; set; } = CaptureMode.AutoOnDemand;
@@ -30,9 +32,13 @@ public sealed class AppConfig
     public bool DockNearTray { get; set; } = true;
     public bool StartWithWindows { get; set; } = true;
     public bool AutoStartInitialized { get; set; } = false;
+    public bool StartMenuShortcutInitialized { get; set; } = false;
     public bool StartMinimizedToTray { get; set; } = false;
     public double HudLeft { get; set; } = double.NaN;
     public double HudTop { get; set; } = double.NaN;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool DisablePersistence { get; set; } = false;
 
     public static string ConfigPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
@@ -53,6 +59,13 @@ public sealed class AppConfig
                     if (string.IsNullOrWhiteSpace(cfg.PcId))
                     {
                         cfg.PcId = Guid.NewGuid().ToString("N")[..12];
+                        changed = true;
+                    }
+                    if (float.IsNaN(cfg.InputGain) || float.IsInfinity(cfg.InputGain) || cfg.InputGain < 0.2f || cfg.InputGain > 4.0f)
+                    {
+                        cfg.InputGain = float.IsNaN(cfg.InputGain) || float.IsInfinity(cfg.InputGain)
+                            ? 1.0f
+                            : Math.Clamp(cfg.InputGain, 0.2f, 4.0f);
                         changed = true;
                     }
                     // Migrate pre-v1.4 configs once so StartWithWindows defaults ON automatically,
@@ -81,14 +94,20 @@ public sealed class AppConfig
 
     public void Save()
     {
-        try
+        if (DisablePersistence) return;
+        lock (SaveLock)
         {
-            var dir = Path.GetDirectoryName(ConfigPath);
-            if (!string.IsNullOrEmpty(dir))
-                Directory.CreateDirectory(dir);
-            var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
-            File.WriteAllText(ConfigPath, json);
+            try
+            {
+                var dir = Path.GetDirectoryName(ConfigPath);
+                if (!string.IsNullOrEmpty(dir))
+                    Directory.CreateDirectory(dir);
+                var json = JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true });
+                var tmpPath = ConfigPath + ".tmp";
+                File.WriteAllText(tmpPath, json);
+                File.Move(tmpPath, ConfigPath, overwrite: true);
+            }
+            catch { }
         }
-        catch { }
     }
 }

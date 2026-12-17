@@ -8,27 +8,29 @@
 
 <p>
   <a href="https://github.com/likhonmain/BrokenMic/releases/latest">
-    <img src="https://img.shields.io/github/v/release/likhonmain/BrokenMic?style=for-the-badge&color=22C55E&label=Latest%20Release" alt="Latest Release" />
+    <img src="https://img.shields.io/github/v/release/likhonmain/BrokenMic?style=for-the-badge&color=A3FF3C&label=Latest%20Release" alt="Latest Release" />
   </a>
   <a href="https://github.com/likhonmain/BrokenMic/actions/workflows/build-and-release.yml">
     <img src="https://img.shields.io/github/actions/workflow/status/likhonmain/BrokenMic/build-and-release.yml?style=for-the-badge&label=CI%20Build" alt="Build Status" />
   </a>
   <a href="LICENSE">
-    <img src="https://img.shields.io/badge/License-MIT-38BDF8?style=for-the-badge" alt="MIT License" />
+    <img src="https://img.shields.io/badge/License-MIT-2DD4BF?style=for-the-badge" alt="MIT License" />
   </a>
 </p>
 
 <p>
+  <img src="https://img.shields.io/badge/Version-v1.5.0-A3FF3C?style=flat-square&logoColor=black" alt="Version v1.5.0" />
   <img src="https://img.shields.io/badge/Windows-10%20%2F%2011%20(.NET%208)-0078D6?style=flat-square&logo=windows" alt="Windows" />
-  <img src="https://img.shields.io/badge/Android-10%20%E2%80%93%2016%20(Kotlin)-3DDC84?style=flat-square&logo=android&logoColor=black" alt="Android" />
+  <img src="https://img.shields.io/badge/Android-10%20%E2%80%93%2016%20(Root%20%2B%20Non--Root)-3DDC84?style=flat-square&logo=android&logoColor=black" alt="Android" />
   <img src="https://img.shields.io/badge/Audio-Opus%2048kHz%20%2B%20FEC-F59E0B?style=flat-square" alt="Opus 48kHz" />
-  <img src="https://img.shields.io/badge/Root%20%2F%20LSPosed-Pre--Emptive%20Yield-EF4444?style=flat-square" alt="KernelSU + LSPosed" />
 </p>
 
 <p>
-  <a href="https://github.com/likhonmain/BrokenMic/releases/latest"><b>⬇️ Download Windows .exe &amp; Android .apk</b></a>
+  <a href="https://github.com/likhonmain/BrokenMic/releases/latest"><b>⬇️ Download Windows Installer &amp; Android APK (v1.5.0)</b></a>
   &nbsp;&bull;&nbsp;
   <a href="#-2-minute-quick-start"><b>🚀 Quick Start</b></a>
+  &nbsp;&bull;&nbsp;
+  <a href="#-whats-new-in-v150"><b>✨ What's New</b></a>
   &nbsp;&bull;&nbsp;
   <a href="#-real-measured-benchmarks"><b>📊 Benchmarks</b></a>
   &nbsp;&bull;&nbsp;
@@ -47,19 +49,33 @@ Existing phone-as-mic apps (AudioRelay, WO Mic, AndroidMic, etc.) all suffer fro
 3. The moment your phone switches to **mobile data**, a **second Wi-Fi network**, or goes **offline**, streaming dies — unless you turn on a hotspot that kills your laptop's Wi-Fi.
 4. When recording on Windows, you have **no clear indicator** telling you whether audio is actually arriving from your phone or silently dead.
 
-**BrokenMic solves all four in one unified open-source system:**
+**BrokenMic solves all four in one unified open-source system — on both rooted and non-rooted Android phones:**
 
-| Feature | **BrokenMic** | AudioRelay | WO Mic | MicYou / AndroidMic |
+| Feature | **BrokenMic v1.5.0** | AudioRelay | WO Mic | MicYou / AndroidMic |
 | :--- | :---: | :---: | :---: | :---: |
 | **Windows On-Demand Mic Trigger** *(phone mic stays OFF when idle)* | **✅ Yes (WASAPI)** | ❌ Always open | ❌ Always open | ❌ Always open |
-| **Pre-Emptive Android Mic Yield** *(Messenger / Calls never fail)* | **✅ 3-Tier + LSPosed** | ❌ Often blocks apps | ❌ Often blocks apps | ❌ No |
-| **Android 14–16 Screen-Off Background Mic Capture** | **✅ Embedded Hook** | ⚠️ Blocked by OS | ⚠️ Blocked by OS | ⚠️ Blocked by OS |
+| **Android Mic Yield** *(Messenger / WhatsApp / Calls never fail)* | **✅ Non-Root + LSPosed** | ❌ Often blocks apps | ❌ Often blocks apps | ❌ No |
+| **Android 14–16 Screen-Off Background Mic Capture** | **✅ Root + Non-Root** | ⚠️ Blocked by OS | ⚠️ Blocked by OS | ⚠️ Blocked by OS |
 | **Zero-Conflict Offline Fallback** *(keeps laptop Wi-Fi untouched)* | **✅ BT RFCOMM Opus** | ❌ No | ⚠️ Low-quality / flaky | ⚠️ Partial |
 | **2nd Wi-Fi / Mobile Data / Outside Support** | **✅ Tailscale UDP** | ❌ Same LAN only | ❌ Same LAN only | ❌ Same LAN only |
-| **Broadcast-Proof Zero-Touch LAN Auto-Discovery** | **✅ Broadcast + `/24`** | ❌ Manual click | ❌ Manual IP | ⚠️ Basic |
+| **Broadcast-Proof Zero-Touch LAN Auto-Discovery** | **✅ Broadcast + `/24` + Wake** | ❌ Manual click | ❌ Manual IP | ⚠️ Basic |
 | **Auto-Appearing Floating Live Voice HUD + Error Alerts** | **✅ PC &amp; Mobile** | ❌ No | ❌ No | ❌ No |
-| **1-Click Master ON/OFF + Multi-Phone Arbitration** | **✅ First-Wins + Swap** | ❌ No | ❌ No | ❌ No |
+| **1-Click Master ON/OFF + Instant Multi-Phone Switching** | **✅ First-Wins + Primary + Swap** | ❌ No | ❌ No | ❌ No |
+| **Native Windows Installer + Desktop &amp; Start Menu Shortcuts** | **✅ Setup EXE + Portable** | ✅ Yes | ✅ Yes | ❌ No |
 | **100% Open Source &amp; Free** | **✅ MIT** | ❌ Closed / Paid | ❌ Closed / Paid | ✅ GPL |
+
+---
+
+## 🆕 What's New in v1.5.0
+
+* **Full Non-Root Android 10–16 Support + Setup Assistant:** Auto On-Demand background mic arming, intelligent mic-sharing backoff for non-rooted phones, and a built-in **Non-Root Setup Assistant** (battery optimization, permissions, and Bluetooth pairing checks), while keeping the `<15 ms` LSPosed/KernelSU hook path intact for rooted phones.
+* **Synced Liquid Obsidian + Neon Bio-Lime Design (Windows &amp; Android):** Frameless deep obsidian glass (`#070D11`), Neon Bio-Lime (`#A3FF3C`) &amp; Bio-Teal (`#2DD4BF`) accents, embedded `Plus Jakarta Sans` + `JetBrains Mono` typography, 28-bar 60 fps visualizer on Windows, edge-to-edge aurora Compose UI on Android, and a matching Neon Bio-Lime adaptive Android app icon.
+* **Native Windows Setup Installer (`BrokenMic-Windows-x64-Setup.exe`):** Per-user install to `%LOCALAPPDATA%\Programs\BrokenMic\` (zero admin prompt), automatic **Desktop &amp; Start Menu shortcuts** (native COM `IShellLinkW`), silent tray auto-start ON by default, and clean registration in Windows Installed Apps / Add or Remove Programs. Standalone/portable builds also auto-create a Start Menu shortcut on first launch.
+* **Screen-Off Standby Reliability:** TCP + UDP Wake-on-Packet (port `48722`), self-healing 1 s heartbeat flags, and zombie-session `REHELLO_REQUIRED` recovery eliminate Android screen-off / OxygenOS cgroup sleep stalls.
+* **Windows v1.5.0 Control Deck Fixes:**
+  * Smooth click-to-point **Microphone Gain slider (`0.2x–4.0x`)** with live thread-safe DSP updates and atomic config persistence.
+  * Instant, single-click **Multi-Phone Switching &amp; Primary Selection** (in-place phone cards prevent button drops during telemetry updates, manual `Use Now` choices are never hijacked by background `HELLO` reconnects, and stall timers reset cleanly on switch).
+  * Resilient **Connect &amp; System** tab with non-blocking network endpoint refresh, `QRCoder` startup preloading, and safe fallback isolation.
 
 ---
 
@@ -67,23 +83,23 @@ Existing phone-as-mic apps (AudioRelay, WO Mic, AndroidMic, etc.) all suffer fro
 
 ```mermaid
 flowchart LR
-    subgraph Phone["📱 Android 10–16 (Single APK + Embedded LSPosed Module)"]
+    subgraph Phone["📱 Android 10–16 (Single APK · Non-Root + Embedded LSPosed)"]
         MIC["AudioRecord 48kHz<br/>(Closed when PC Idle!)"]
         ENC["Opus 48kHz + FEC<br/>(or PCM16)"]
-        HOOK["LSPosed system_server Hook<br/>Pre-Emptive Yield &lt;15ms +<br/>A16 Screen-Off FGS"]
+        YIELD["Mic Yield Coordinator<br/>Non-Root Backoff + Optional<br/>LSPosed system_server Hook"]
         TM["4-Tier Transport Manager<br/>1. USB ADB  2. LAN Wi-Fi<br/>3. Tailscale  4. BT RFCOMM"]
-        QS["1-Tap Quick Settings Tiles<br/>+ Floating Live Pill + Haptics"]
+        QS["Quick Settings Tiles<br/>+ Floating Pill + Non-Root Assistant"]
         MIC --> ENC --> TM
-        HOOK -.->|YIELD / RESUME| MIC
+        YIELD -.->|YIELD / RESUME| MIC
     end
 
-    subgraph PC["💻 Windows 10 / 11 (.NET 8 Tray + Dashboard + HUD)"]
-        RX["Multi-Transport Server<br/>UDP / TCP / WinRT RFCOMM + BLE"]
+    subgraph PC["💻 Windows 10 / 11 (.NET 8 Installer + Tray + Glass Deck + HUD)"]
+        RX["Multi-Transport Server<br/>UDP / TCP / WinRT RFCOMM + BLE<br/>+ Wake-on-Packet (48722)"]
         JB["Adaptive Jitter Buffer<br/>Opus FEC / PLC Decoder"]
-        DSP["Clean Voice Pipeline<br/>Raw Transparent Default<br/>+ Optional 80Hz HPF / Gate / Limiter"]
+        DSP["Clean Voice Pipeline<br/>Raw Transparent Default<br/>+ Gain (0.2x–4.0x) / 80Hz HPF / Gate / Limiter"]
         VBC["Broken Mic Virtual Input<br/>(VB-CABLE Backend)"]
         MON["WASAPI + Mic Privacy Monitor<br/>On-Demand Capture Detector"]
-        HUD["Auto-Appearing Floating HUD<br/>10-Bar Meter + Error Toasts"]
+        HUD["Auto-Appearing Floating HUD<br/>12-Bar Meter + Global Hotkeys"]
         RX --> JB --> DSP --> VBC
         VBC -.->|Active App Detected| MON
         MON -.->|CMD_CAPTURE ON/OFF| RX
@@ -99,7 +115,7 @@ BrokenMic **never** uses a phone hotspot and **never** disconnects your laptop f
 | Priority | Transport | When It Kicks In Automatically | Laptop Wi-Fi Untouched? |
 | :---: | :--- | :--- | :---: |
 | **1** | **🔌 USB (`adb reverse`)** | Phone plugged into laptop (auto-detected &amp; charges phone) | ✅ Yes |
-| **2** | **📶 LAN Wi-Fi (UDP + Opus)** | Same room Wi-Fi (auto-discovered via broadcast + `/24` sweep) | ✅ Yes |
+| **2** | **📶 LAN Wi-Fi (UDP + Opus)** | Same room Wi-Fi (auto-discovered via broadcast, `/24` sweep &amp; BLE) | ✅ Yes |
 | **3** | **🌐 Tailscale Mesh (UDP + Opus)** | 2nd room Wi-Fi, mobile data, or outside *(via Remote Mic tile)* | ✅ Yes |
 | **4** | **🔵 Bluetooth Classic RFCOMM (Opus)** | Phone has **zero Wi-Fi &amp; zero mobile data** in your room *(no HFP audio degradation!)* | ✅ Yes |
 
@@ -108,36 +124,35 @@ BrokenMic **never** uses a phone hotspot and **never** disconnects your laptop f
 ## 🎯 Key Features
 
 ### ⚡ True On-Demand Microphone (Zero Idle Capture)
-* Windows watches your virtual microphone via **`IAudioSessionManager2`**.
+* Windows monitors your virtual microphone via **`IAudioSessionManager2`** plus the Windows Microphone Privacy ConsentStore fallback (catching Win32, UWP, and browser apps alike).
 * While you're just browsing or watching videos, BrokenMic stays in **Standby** — your phone's `AudioRecord` is **100% closed** (no green mic dot, no battery burn, zero contention with phone apps).
-* The millisecond Discord, Google Meet, Zoom, OBS, or Sound Recorder opens the mic, Windows wakes your phone mic in **~250 ms** and closes it cleanly when you finish.
+* The millisecond Discord, Google Meet, Zoom, OBS, Antigravity, or Sound Recorder opens the mic, Windows wakes your phone mic in **~250 ms** (including screen-off TCP/UDP Wake-on-Packet) and closes it cleanly when you finish.
 
-### 🛡️ 3-Tier Pre-Emptive Android Mic Yielding
+### 🛡️ Works Everywhere: Non-Root &amp; Root / LSPosed Mic Yielding
 Even if you're **mid-call on your PC** and a phone call arrives or you record a voice message in Messenger / WhatsApp / Voice Recorder:
-1. **LSPosed / Vector Hook (`system_server`):** Intercepts `AppOpsService` (`OP_RECORD_AUDIO` &amp; `OP_PHONE_CALL_MICROPHONE`) *before* the other app touches the audio HAL, synchronously releasing `AudioRecord` over `127.0.0.1:48799` (`0` leaked frames), pausing the PC with `"Paused — Messenger using phone mic"`, and auto-resuming when the app finishes.
-2. **Android 14–16 Screen-Off Capture:** Hooks `ActiveServices` strictly for `com.likhon.brokenmic` so Windows On-Demand capture works seamlessly even while your phone sits locked on your desk.
-3. **Zero-Root Fallback:** Still works on non-rooted phones using `AudioRecordingCallback`, `TelephonyCallback`, and `AudioManager.OnModeChangedListener`.
+1. **Non-Root Android 10–16 (Out of the Box):** Built-in **Non-Root Setup Assistant**, background microphone foreground-service arming for Android 14–16 Auto On-Demand, and `AudioRecordingCallback` / `TelephonyCallback` / `AudioManager.OnModeChangedListener` mic-sharing backoff automatically pause and resume BrokenMic cleanly.
+2. **Root / LSPosed / Vector Hook (`system_server`, Optional Power Mode):** Intercepts `AppOpsService` (`OP_RECORD_AUDIO` &amp; `OP_PHONE_CALL_MICROPHONE`) *before* the other app touches the audio HAL, synchronously releasing `AudioRecord` over `127.0.0.1:48799` (`0` leaked frames), plus hooks `ActiveServices` strictly for `com.likhon.brokenmic` so Android 14–16 screen-off capture works with zero extra setup.
 
-### 📊 Live Visual Feedback &amp; Native Windows 11 Glass UX
-* **Warm Obsidian Glass Control Deck:** Frameless rounded tray-first desktop popover (single-click tray icon to toggle, dark-themed tray menu, custom `BrokenMic.ico`, 1-click **Pin to Windows Start Menu**, 28-bar 60 fps acoustic visualizer, and 3 clean tabs with zero clutter).
-* **PC Auto-Appearing Floating Live Pill:** Focus-safe (`WS_EX_NOACTIVATE`), draggable warm obsidian glass HUD that pops up **only** when a Windows app is recording or when you toggle hotkeys — showing 12 smooth acoustic bars, active transport, live RTT, app name, and 1-click mute.
-* **Color-Coded System Tray Icon:** `Stone Gray` = OFF · `Terracotta` = Standby (mic free) · `Sage Green` = LIVE · `Amber` = Yielded/Muted · `Crimson` = Alert/Error.
-* **Mobile Indicators:** Rich ongoing notification with **Mute** &amp; **Turn Off** buttons, toggleable floating live pill when PC is capturing, optional gentle haptic buzz on start/stop, and **2 Quick Settings tiles** (`BrokenMic` Master ON/OFF &amp; `Remote Mic`).
+### 📊 Liquid Obsidian + Neon Bio-Lime Glass UX
+* **Windows Control Deck:** Frameless rounded obsidian glass tray-first popover (single-click tray icon to toggle, dark tray menu, custom `BrokenMic.ico`, 28-bar 60 fps acoustic visualizer, and 3 focused tabs: **Overview**, **Audio &amp; Input**, and **Connect &amp; System**).
+* **PC Auto-Appearing Floating Live Pill:** Focus-safe (`WS_EX_NOACTIVATE`), draggable glass HUD that appears **only** while recording or confirming hotkeys — showing 12 live acoustic bars, active transport, RTT, recording app name, and 1-click mute.
+* **Color-Coded System Tray Icon:** `Cool Slate` = OFF / Disconnected · `Bio-Teal` = Standby (mic free) · `Neon Bio-Lime` = LIVE · `Amber` = Yielded / Muted · `Crimson` = Alert / Error.
+* **Mobile Indicators:** Rich ongoing notification with **Mute** &amp; **Turn Off** actions, toggleable floating live pill when PC is capturing, optional gentle haptic buzz on start/stop, and **2 Quick Settings tiles** (`BrokenMic` Master ON/OFF &amp; `Remote Mic`).
 
 ### 🎛️ Multi-Phone Friendly &amp; Clean Raw Voice Default
-* **1-Click Master ON/OFF** on both PC and phone so multiple phones never fight — and if two phones *are* both ON, **First-Connected Wins + Preferred Primary + 1-Click Switch** in the PC Dashboard handles it cleanly.
-* **Bit-Transparent Raw Voice by Default:** Zero crackly software filtering out of the box — your phone's clean microphone goes straight to Windows. Optional **Input Gain (`0.2x–4.0x`)**, **80 Hz Low-Cut Rumble Filter**, **Smooth Noise Gate**, and drop-in native `rnnoise.dll` are available when you want them.
-* **Zero Output Clutter + 1-Click `"Broken Mic"` Rename:** BrokenMic manages its virtual audio backend completely automatically (no output dropdowns or cable settings to mess with) and lets you rename the Windows input microphone cleanly to **`Broken Mic`** in one click.
+* **1-Click Master ON/OFF &amp; Instant Switching:** Multiple phones never fight — **First-Connected Wins + Preferred Primary (`☆ Primary` / `★ Primary`) + Instant `Use Now` Switch** in the Overview tab lets you hop between phones with a single click and zero dropped audio or hijack races.
+* **Bit-Transparent Raw Voice by Default:** Zero crackly software filtering out of the box — your phone's clean 48 kHz microphone goes straight to Windows. Live **Microphone Gain (`0.2x–4.0x`)** with soft-knee anti-clipping limiter, optional **80 Hz Low-Cut Rumble Filter**, optional **Smooth Noise Gate (`-48 dB`)**, and drop-in native `rnnoise.dll` are available in **Audio &amp; Input**.
+* **Zero Output Clutter + 1-Click `"Broken Mic"` Rename:** BrokenMic manages its virtual audio feeder automatically (never hijacking your laptop speakers/earbuds) and renames Windows' virtual input cleanly to **`Broken Mic`** in one click via CoreAudio COM `IPropertyStore` (instant, zero UAC).
 
 ---
 
 ## 📊 Real Measured Benchmarks
 
-Every figure below was **measured directly on real hardware** (**Windows 11 25H2** laptop + **OnePlus 15 `CPH2745` running Android 16 / OxygenOS 16** with KernelSU + Vector) — never estimated:
+Measured directly on real hardware (**Windows 11 25H2** laptop + **OnePlus 15 `CPH2745` running Android 16 / OxygenOS 16** with KernelSU + Vector) alongside the automated Windows test suite:
 
 | Measurement | Verified Result |
 | :--- | :--- |
-| **Automated Test Suite (`BrokenMic.Tests`, Release)** | **22 / 22 Passed** (`0` warnings, `0` errors) |
+| **Automated Test Suite (`BrokenMic.Tests`, Release)** | **27 / 27 Passed** (`0` warnings, `0` errors) |
 | **Live Room Wi-Fi RTT (Opus 48 kHz, 20 ms frames)** | **14.76 – 23.23 ms** (avg **20.50 ms**, **0.00% loss**) |
 | **Live Tailscale Mesh RTT (`100.x → 100.x`, Opus 48 kHz)** | **17.96 ms** avg (**3.26 ms** jitter, **0.18 ms** PC decode) |
 | **Live Room Wi-Fi Jitter (RFC 3550)** | **2.51 – 4.18 ms** avg |
@@ -155,17 +170,19 @@ Every figure below was **measured directly on real hardware** (**Windows 11 25H2
 ## 🚀 2-Minute Quick Start
 
 ### Step 1 — Windows PC
-1. Download **`BrokenMic-Windows-x64-Standalone.exe`** *(no .NET install needed!)* from the [**Latest Release**](https://github.com/likhonmain/BrokenMic/releases/latest) and run it.
-2. When Windows Defender Firewall asks, allow **Private &amp; Public** networks.
-3. If prompted, click **Install Virtual Mic Driver** (installs the free Microsoft-signed VB-CABLE backend once), then click **Rename Input to "Broken Mic"**.
+1. Download **`BrokenMic-Windows-x64-Setup.exe`** *(recommended — no .NET install needed!)* from the [**Latest Release (v1.5.0)**](https://github.com/likhonmain/BrokenMic/releases/latest) and run it.
+   * Installs cleanly per-user to `%LOCALAPPDATA%\Programs\BrokenMic\`, creates **Desktop &amp; Start Menu shortcuts**, enables silent background auto-start, and adds an uninstaller in Windows Installed Apps.
+   * *(Prefer portable? **`BrokenMic-Windows-x64-Standalone.exe`** also works standalone and auto-creates a Start Menu shortcut on first run; **`BrokenMic-Windows-x64-Portable.zip`** is available for PCs with .NET 8 Desktop Runtime.)*
+2. When Windows Defender Firewall prompts, allow **Private &amp; Public** networks.
+3. If prompted, click **Install** in the Virtual Microphone banner (installs the free Microsoft-signed VB-CABLE backend once), then click **Rename** to label it **`Broken Mic`**.
 4. In Windows **Settings → System → Sound → Input**, choose **`Broken Mic`** as your default microphone *(leave your **Output** on your normal laptop speakers / earbuds!)*.
-5. *(Optional)* Check **Start BrokenMic with Windows**, pair your phone once in Windows Bluetooth Settings (for offline RFCOMM fallback), and sign in to **Tailscale** (for mobile data / 2nd Wi-Fi).
+5. *(Optional)* Pair your phone once in Windows Bluetooth Settings (for offline RFCOMM fallback) and sign in to **Tailscale** (for mobile data / 2nd Wi-Fi).
 
 ### Step 2 — Android Phone
-1. Download and install **`BrokenMic-Android-v*.apk`** from the [**Latest Release**](https://github.com/likhonmain/BrokenMic/releases/latest).
-2. *(Root / LSPosed users — recommended)*
-   * Tap **Apply 1-Tap KernelSU Root Optimizations** inside the app (exempts Doze &amp; OEM background freezers, grants permissions &amp; overlay).
-   * Enable **BrokenMic** in **LSPosed / Vector Manager** with scope **`System Framework` (`android`)** and reboot once.
+1. Download and install **`BrokenMic-Android-v1.5.0.apk`** from the [**Latest Release**](https://github.com/likhonmain/BrokenMic/releases/latest).
+2. Choose your setup path inside the app:
+   * **Non-Root Phones:** Follow the built-in **Non-Root Setup Assistant** (grant Microphone / Notifications / Bluetooth permissions and set Battery usage to **Unrestricted** so Auto On-Demand works reliably in the background).
+   * **Root / LSPosed Phones (Optional Enhanced Mode):** Tap **Apply 1-Tap KernelSU Root Optimizations**, enable **BrokenMic** in **LSPosed / Vector Manager** with scope **`System Framework` (`android`)**, and reboot once.
 3. Add the **BrokenMic** and **Remote Mic** Quick Settings tiles to your notification shade.
 4. Flip **BrokenMic ON** — it auto-discovers your PC and enters **Standby**!
 
@@ -190,15 +207,18 @@ Every figure below was **measured directly on real hardware** (**Windows 11 25H2
 # Build Windows Release + run automated tests + build Android APK
 .\build-all.ps1 -Release
 
-# Build and install APK directly to a connected ADB device
-.\build-all.ps1 -InstallToDevice
+# Build Windows Release + run tests + publish Setup installer, Standalone EXE, and Portable ZIP to release/
+.\build-all.ps1 -Release -PublishWindows -SkipAndroid
+
+# Build and install Android APK directly to a connected ADB device
+.\build-all.ps1 -SkipWindows -InstallToDevice
 ```
 
 ### Automated Releases (GitHub Actions)
-Pushing any version tag (e.g., `git tag v1.1.0 && git push origin v1.1.0`) — or triggering **Build &amp; Release BrokenMic** manually from the **Actions** tab — automatically:
-1. Builds &amp; tests `BrokenMic.sln` on `windows-latest`
-2. Publishes standalone single-file `BrokenMic-Windows-x64-Standalone.exe` + slim `BrokenMic-Windows-x64-Portable.zip`
-3. Builds installable `BrokenMic-Android-v*.apk` on `ubuntu-latest`
+Pushing any version tag (e.g., `git tag v1.5.0 && git push origin v1.5.0`) — or triggering **Build &amp; Release BrokenMic** manually from the **Actions** tab — automatically:
+1. Builds &amp; tests `windows/BrokenMic.sln` on `windows-latest` (`27` automated tests)
+2. Publishes **`BrokenMic-Windows-x64-Setup.exe`** (installer with Desktop &amp; Start Menu shortcuts), **`BrokenMic-Windows-x64-Standalone.exe`**, and **`BrokenMic-Windows-x64-Portable.zip`**
+3. Builds installable **`BrokenMic-Android-v*.apk`** on `ubuntu-latest`
 4. Generates `SHA256SUMS.txt` and publishes everything to the **GitHub Releases** page.
 
 ---

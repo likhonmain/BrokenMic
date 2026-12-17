@@ -25,6 +25,7 @@ public class OrchestratorTests
     {
         var cfg = new AppConfig
         {
+            DisablePersistence = true,
             MasterEnabled = true,
             CaptureMode = CaptureMode.AlwaysActive,
             UdpPort = 49120,
@@ -177,6 +178,7 @@ public class OrchestratorTests
     {
         var cfg = new AppConfig
         {
+            DisablePersistence = true,
             MasterEnabled = true,
             CaptureMode = CaptureMode.AlwaysActive,
             UdpPort = 49130,
@@ -264,6 +266,7 @@ public class OrchestratorTests
     {
         var cfg = new AppConfig
         {
+            DisablePersistence = true,
             MasterEnabled = true,
             CaptureMode = CaptureMode.AlwaysActive,
             UdpPort = 49140,
@@ -320,6 +323,7 @@ public class OrchestratorTests
 
         var cfg = new AppConfig
         {
+            DisablePersistence = true,
             MasterEnabled = true,
             CaptureMode = CaptureMode.AlwaysActive,
             UdpPort = 49150,
@@ -350,6 +354,89 @@ public class OrchestratorTests
     {
         var cfg = new AppConfig();
         Assert.True(cfg.StartWithWindows);
+    }
+
+    [Fact]
+    public async Task ManualPhoneSwitch_IsNotHijackedByPrimaryHello_AndPrimarySwitchUpdatesDeterministically()
+    {
+        var cfg = new AppConfig
+        {
+            DisablePersistence = true,
+            MasterEnabled = true,
+            CaptureMode = CaptureMode.AutoOnDemand,
+            PrimaryPhoneDeviceId = "phone-primary",
+            PrimaryPhoneName = "OnePlus 15",
+            UdpPort = 49160,
+            TcpPort = 49161,
+            EnableBleBeacon = false,
+            EnableBluetoothRfcomm = false,
+            EnableUsbAdbBridge = false,
+            EnableLanDiscovery = false
+        };
+
+        using var orch = new TransportOrchestrator(cfg);
+        await orch.StartAsync(headless: true);
+        var serverEp = new IPEndPoint(IPAddress.Loopback, cfg.UdpPort);
+
+        using var phoneA = new UdpClient(0);
+        using var phoneB = new UdpClient(0);
+
+        // Phone A (Primary) connects first
+        var helloA = BmicPacket.CreateJson(PacketType.Hello, new HelloPayload
+        {
+            DeviceId = "phone-primary",
+            DeviceName = "OnePlus 15",
+            Transport = "LAN",
+            Codec = "OPUS"
+        }, seq: 1).Serialize();
+        await phoneA.SendAsync(helloA, helloA.Length, serverEp);
+        _ = await ReceiveWithTimeoutAsync(phoneA, 2000);
+
+        await Task.Delay(25);
+
+        // Phone B connects second
+        var helloB = BmicPacket.CreateJson(PacketType.Hello, new HelloPayload
+        {
+            DeviceId = "phone-secondary",
+            DeviceName = "Pixel 9",
+            Transport = "LAN",
+            Codec = "OPUS"
+        }, seq: 1).Serialize();
+        await phoneB.SendAsync(helloB, helloB.Length, serverEp);
+        _ = await ReceiveWithTimeoutAsync(phoneB, 2000);
+
+        // User manually clicks "Use Now" on Phone B while in Standby
+        orch.SwitchActivePhone("phone-secondary");
+        Assert.Equal("phone-secondary", orch.GetSnapshot().ActivePhoneId);
+
+        // Phone A (saved primary) sends a background HELLO reconnect while idle:
+        // MUST NOT hijack active status back from Phone B!
+        await phoneA.SendAsync(helloA, helloA.Length, serverEp);
+        var ackAReconnectRaw = await ReceiveWithTimeoutAsync(phoneA, 2000);
+        Assert.True(BmicPacket.TryParse(ackAReconnectRaw, out var ackAReconnect));
+        var ackAJson = ackAReconnect!.DeserializeJson<HelloAckPayload>();
+        Assert.NotNull(ackAJson);
+        Assert.Equal("STANDBY", ackAJson!.Role);
+        Assert.Equal("phone-secondary", orch.GetSnapshot().ActivePhoneId);
+
+        // Promoting Phone B to Primary keeps it active and updates primary flag cleanly
+        orch.SetPrimaryPhone("phone-secondary");
+        var snapBPrimary = orch.GetSnapshot();
+        Assert.Equal("phone-secondary", snapBPrimary.ActivePhoneId);
+        Assert.Equal("phone-secondary", cfg.PrimaryPhoneDeviceId);
+        Assert.Equal(2, snapBPrimary.ConnectedPhones.Count);
+        Assert.Equal("phone-primary", snapBPrimary.ConnectedPhones[0].DeviceId);
+        Assert.Equal("phone-secondary", snapBPrimary.ConnectedPhones[1].DeviceId);
+        Assert.False(snapBPrimary.ConnectedPhones[0].IsPrimary);
+        Assert.True(snapBPrimary.ConnectedPhones[1].IsPrimary);
+
+        // Setting Phone A back as Primary switches active cleanly
+        orch.SetPrimaryPhone("phone-primary");
+        var snapAPrimary = orch.GetSnapshot();
+        Assert.Equal("phone-primary", snapAPrimary.ActivePhoneId);
+        Assert.True(snapAPrimary.ConnectedPhones[0].IsPrimary);
+        Assert.True(snapAPrimary.ConnectedPhones[0].IsActive);
+        Assert.False(snapAPrimary.ConnectedPhones[1].IsActive);
     }
 
     private static async Task<byte[]> ReceiveWithTimeoutAsync(UdpClient udp, int timeoutMs)

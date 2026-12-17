@@ -113,6 +113,26 @@ public class DspProcessorTests
         Assert.DoesNotContain(frame, f => float.IsNaN(f) || float.IsInfinity(f));
     }
 
+    [Fact]
+    public void GainScaling_AppliesAccuratelyAcrossSliderRange()
+    {
+        using var dsp = new DspProcessor(48000);
+        float baseRms = MeasureToneAfterDsp(dsp, 1000.0, 0.1f);
+
+        dsp.Gain = 0.5f;
+        float halfRms = MeasureToneAfterDsp(dsp, 1000.0, 0.1f);
+
+        dsp.Gain = 2.0f;
+        float doubleRms = MeasureToneAfterDsp(dsp, 1000.0, 0.1f);
+
+        dsp.Gain = 3.0f;
+        float tripleRms = MeasureToneAfterDsp(dsp, 1000.0, 0.1f);
+
+        Assert.InRange(halfRms / baseRms, 0.49f, 0.51f);
+        Assert.InRange(doubleRms / baseRms, 1.98f, 2.02f);
+        Assert.InRange(tripleRms / baseRms, 2.97f, 3.03f);
+    }
+
     private static float MeasureToneAfterDsp(DspProcessor dsp, double freqHz, float amp)
     {
         float[] frame = new float[ProtocolConstants.FrameSamples];

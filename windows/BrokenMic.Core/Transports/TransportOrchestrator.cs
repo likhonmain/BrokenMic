@@ -40,6 +40,7 @@ public sealed class TransportOrchestrator : IDisposable
         public string LastSentRole { get; set; } = "";
         public string ReportedState { get; set; } = "IDLE";
         public DateTime LastCaptureCmdSentUtc { get; set; } = DateTime.MinValue;
+        public DateTime ConnectedUtc { get; init; } = DateTime.UtcNow;
     }
 
     private readonly object _stateLock = new();
@@ -54,6 +55,7 @@ public sealed class TransportOrchestrator : IDisposable
     private Task? _audioPumpTask;
     private Task? _maintenanceTask;
     private string? _activeDeviceId;
+    private string? _manualActiveDeviceId;
     private bool _pcMicRequested;
     private string _activeWindowsApp = "";
     private bool _masterEnabled;
@@ -149,7 +151,13 @@ public sealed class TransportOrchestrator : IDisposable
         AudioOutput.Stop();
 
         _peers.Clear();
-        lock (_stateLock) { _activeDeviceId = null; }
+        lock (_stateLock)
+        {
+            _activeDeviceId = null;
+            _manualActiveDeviceId = null;
+            _stallReported = false;
+            _lastError = "";
+        }
         _cts?.Dispose();
         _cts = null;
     }
@@ -170,7 +178,13 @@ public sealed class TransportOrchestrator : IDisposable
             _ble.Stop();
             Pipeline.Reset();
             _peers.Clear();
-            lock (_stateLock) { _activeDeviceId = null; }
+            lock (_stateLock)
+            {
+                _activeDeviceId = null;
+                _manualActiveDeviceId = null;
+                _stallReported = false;
+                _lastError = "";
+            }
         }
         else
         {
@@ -234,27 +248,87 @@ public sealed class TransportOrchestrator : IDisposable
     /// <summary>1-Click switch to a specific connected phone (when multiple phones are online).</summary>
     public void SwitchActivePhone(string deviceId)
     {
-        if (!_peers.ContainsKey(deviceId)) return;
+        SwitchActivePhoneInternal(deviceId, markManualOverride: true);
+    }
+
+    private void SwitchActivePhoneInternal(string deviceId, bool markManualOverride)
+    {
+        if (!_peers.TryGetValue(deviceId, out var targetPeer)) return;
+
+        bool changed;
+        bool shouldWake = false;
+        string? wakeIp = null;
         lock (_stateLock)
         {
-            _activeDeviceId = deviceId;
-            if (_peers.TryGetValue(deviceId, out var p))
-                Pipeline.SetTransportHint(p.Transport);
+            if (markManualOverride)
+                _manualActiveDeviceId = deviceId;
+
+            changed = !string.Equals(_activeDeviceId, deviceId, StringComparison.Ordinal);
+            if (changed)
+            {
+                _activeDeviceId = deviceId;
+                Pipeline.SetTransportHint(targetPeer.Transport);
+                _captureRequestedSinceUtc = ShouldCaptureBeActive() ? DateTime.UtcNow : DateTime.MinValue;
+                _stallReported = false;
+                _lastError = "";
+                targetPeer.LastAudioPacketUtc = DateTime.MinValue;
+
+                if (ShouldCaptureBeActive() &&
+                    targetPeer.UdpEndPoint != null &&
+                    (DateTime.UtcNow - targetPeer.LastSeenUtc).TotalSeconds > 1.5)
+                {
+                    shouldWake = true;
+                    wakeIp = targetPeer.UdpEndPoint.Address.ToString();
+                }
+            }
         }
-        Pipeline.Reset();
-        SyncCaptureCommandsToPeers(force: true);
+
+        if (changed)
+        {
+            Pipeline.Reset();
+            SyncCaptureCommandsToPeers(force: true);
+            if (shouldWake && !string.IsNullOrWhiteSpace(wakeIp))
+            {
+                _ = SendWakePokeToIpAsync(wakeIp, _cts?.Token ?? CancellationToken.None);
+            }
+
+            if (ShouldCaptureBeActive() && targetPeer.StreamSession == null && targetPeer.UdpEndPoint != null)
+            {
+                var switchStamp = DateTime.UtcNow;
+                var ct = _cts?.Token ?? CancellationToken.None;
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await Task.Delay(120, ct).ConfigureAwait(false);
+                        if (_masterEnabled && ShouldCaptureBeActive() &&
+                            string.Equals(_activeDeviceId, deviceId, StringComparison.Ordinal) &&
+                            _peers.TryGetValue(deviceId, out var p) &&
+                            p.LastAudioPacketUtc < switchStamp)
+                        {
+                            SyncCaptureCommandsToPeers(force: true);
+                        }
+                    }
+                    catch { }
+                }, ct);
+            }
+        }
+
         EmitTelemetry();
     }
 
     public void SetPrimaryPhone(string deviceId)
     {
-        if (_peers.TryGetValue(deviceId, out var p))
+        if (!_peers.TryGetValue(deviceId, out var p)) return;
+
+        lock (_stateLock)
         {
             Config.PrimaryPhoneDeviceId = p.DeviceId;
             Config.PrimaryPhoneName = p.DeviceName;
-            Config.Save();
-            SwitchActivePhone(deviceId);
+            _manualActiveDeviceId = null;
         }
+        Config.Save();
+        SwitchActivePhoneInternal(deviceId, markManualOverride: false);
     }
 
     public void HandlePcSuspend()
@@ -531,12 +605,16 @@ public sealed class TransportOrchestrator : IDisposable
             }
 
             // Multi-Phone Arbitration: First-Connected Wins + Preferred Primary Phone
+            // Respect explicit manual selection so a background HELLO from the saved primary
+            // phone never steals active status away from a phone the user intentionally picked.
             if (_activeDeviceId == null || !_peers.ContainsKey(_activeDeviceId))
             {
                 _activeDeviceId = peer.DeviceId;
+                _manualActiveDeviceId = null;
                 Pipeline.SetTransportHint(peer.Transport);
             }
             else if (_activeDeviceId != peer.DeviceId &&
+                     _manualActiveDeviceId == null &&
                      !string.IsNullOrWhiteSpace(Config.PrimaryPhoneDeviceId) &&
                      peer.DeviceId == Config.PrimaryPhoneDeviceId &&
                      !ShouldCaptureBeActive())
@@ -590,14 +668,24 @@ public sealed class TransportOrchestrator : IDisposable
         bool wasActive = false;
         lock (_stateLock)
         {
+            if (string.Equals(_manualActiveDeviceId, deviceId, StringComparison.Ordinal))
+                _manualActiveDeviceId = null;
+
             if (_activeDeviceId == deviceId)
             {
                 wasActive = true;
-                // Promote preferred primary if connected, otherwise first remaining peer
+                // Promote preferred primary if connected, otherwise earliest connected remaining peer
                 var next = _peers.Values.FirstOrDefault(p => p.DeviceId == Config.PrimaryPhoneDeviceId)
-                        ?? _peers.Values.FirstOrDefault();
+                        ?? _peers.Values.OrderBy(p => p.ConnectedUtc).ThenBy(p => p.DeviceId, StringComparer.Ordinal).FirstOrDefault();
                 _activeDeviceId = next?.DeviceId;
-                if (next != null) Pipeline.SetTransportHint(next.Transport);
+                if (next != null)
+                {
+                    Pipeline.SetTransportHint(next.Transport);
+                    next.LastAudioPacketUtc = DateTime.MinValue;
+                }
+                _captureRequestedSinceUtc = ShouldCaptureBeActive() ? DateTime.UtcNow : DateTime.MinValue;
+                _stallReported = false;
+                _lastError = "";
             }
         }
 
@@ -616,9 +704,18 @@ public sealed class TransportOrchestrator : IDisposable
             ? "Always Active"
             : _activeWindowsApp;
 
-        foreach (var peer in _peers.Values)
+        string? activeId;
+        lock (_stateLock) { activeId = _activeDeviceId; }
+
+        // Notify newly demoted STANDBY peers first, then ACTIVE peer so switching is crisp & conflict-free
+        var ordered = _peers.Values
+            .OrderBy(p => string.Equals(p.DeviceId, activeId, StringComparison.Ordinal) ? 1 : 0)
+            .ToList();
+
+        DateTime now = DateTime.UtcNow;
+        foreach (var peer in ordered)
         {
-            bool isActive = peer.DeviceId == _activeDeviceId;
+            bool isActive = string.Equals(peer.DeviceId, activeId, StringComparison.Ordinal);
             bool shouldStream = isActive && captureWanted;
             string role = isActive ? "ACTIVE" : "STANDBY";
 
@@ -626,6 +723,7 @@ public sealed class TransportOrchestrator : IDisposable
             {
                 peer.LastSentCaptureState = shouldStream;
                 peer.LastSentRole = role;
+                peer.LastCaptureCmdSentUtc = now;
                 var cmd = BmicPacket.CreateJson(PacketType.CmdCapture, new CmdCapturePayload
                 {
                     Capture = shouldStream,
@@ -959,7 +1057,10 @@ public sealed class TransportOrchestrator : IDisposable
             statusText = $"Standby • {activePeer.DeviceName} ({tName}) — Phone mic free";
         }
 
-        var phoneList = _peers.Values.Select(p => new ConnectedPhoneInfo
+        var phoneList = _peers.Values
+            .OrderBy(p => p.ConnectedUtc)
+            .ThenBy(p => p.DeviceId, StringComparer.Ordinal)
+            .Select(p => new ConnectedPhoneInfo
         {
             DeviceId = p.DeviceId,
             DeviceName = p.DeviceName,

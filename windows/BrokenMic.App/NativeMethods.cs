@@ -1,5 +1,7 @@
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
 using Microsoft.Win32;
 
 namespace BrokenMic.App;
@@ -137,49 +139,180 @@ internal static class NativeMethods
         return Path.Combine(programs, "BrokenMic.lnk");
     }
 
-    public static bool IsStartMenuShortcutPresent()
+    public static string GetInstallerStartMenuFolderPath()
     {
-        try { return File.Exists(GetStartMenuShortcutPath()); }
-        catch { return false; }
+        string programs = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
+        return Path.Combine(programs, "BrokenMic");
     }
 
-    /// <summary>
-    /// Creates or removes a native Windows Start Menu shortcut (.lnk) so Windows Search
-    /// finds BrokenMic like any installed desktop app.
-    /// </summary>
-    public static bool SetStartMenuShortcut(bool enable)
+    public static string GetInstallerStartMenuShortcutPath()
+    {
+        return Path.Combine(GetInstallerStartMenuFolderPath(), "BrokenMic.lnk");
+    }
+
+    public static bool IsStartMenuShortcutPresent()
     {
         try
         {
-            string lnkPath = GetStartMenuShortcutPath();
-            if (!enable)
-            {
-                if (File.Exists(lnkPath)) File.Delete(lnkPath);
-                return true;
-            }
-
-            string? exePath = Environment.ProcessPath;
-            if (string.IsNullOrWhiteSpace(exePath)) return false;
-
-            Type? shellType = Type.GetTypeFromProgID("WScript.Shell");
-            if (shellType == null) return false;
-            dynamic? shell = Activator.CreateInstance(shellType);
-            if (shell == null) return false;
-
-            dynamic shortcut = shell.CreateShortcut(lnkPath);
-            shortcut.TargetPath = exePath;
-            shortcut.WorkingDirectory = Path.GetDirectoryName(exePath) ?? "";
-            shortcut.IconLocation = $"{exePath},0";
-            shortcut.Description = "BrokenMic — Zero-Touch Wireless Phone Microphone for Windows";
-            shortcut.Save();
-
-            Marshal.FinalReleaseComObject(shortcut);
-            Marshal.FinalReleaseComObject(shell);
-            return File.Exists(lnkPath);
+            return File.Exists(GetInstallerStartMenuShortcutPath())
+                || File.Exists(GetStartMenuShortcutPath());
         }
         catch
         {
             return false;
         }
+    }
+
+    private static bool IsRealAppExecutable(string? exePath)
+    {
+        if (string.IsNullOrWhiteSpace(exePath)) return false;
+        string file = Path.GetFileName(exePath);
+        return !file.Equals("dotnet.exe", StringComparison.OrdinalIgnoreCase)
+            && !file.StartsWith("testhost", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Ensures the Windows Start Menu shortcut exists on first launch (standalone/portable)
+    /// and refreshes an existing shortcut if the app executable moved to a new location.
+    /// </summary>
+    public static bool EnsureStartMenuShortcutUpToDate(bool autoCreateIfFirstRun)
+    {
+        try
+        {
+            string? exePath = Environment.ProcessPath;
+            if (!IsRealAppExecutable(exePath)) return false;
+
+            if (autoCreateIfFirstRun)
+            {
+                return IsStartMenuShortcutPresent() || SetStartMenuShortcut(true);
+            }
+
+            // Refresh existing shortcut target cleanly if the app moved folders
+            if (File.Exists(GetInstallerStartMenuShortcutPath()))
+            {
+                CreateShortcutNative(
+                    GetInstallerStartMenuShortcutPath(),
+                    exePath!,
+                    Path.GetDirectoryName(exePath!) ?? "",
+                    "BrokenMic — Zero-Touch Wireless Phone Microphone for Windows");
+                return true;
+            }
+            if (File.Exists(GetStartMenuShortcutPath()))
+            {
+                CreateShortcutNative(
+                    GetStartMenuShortcutPath(),
+                    exePath!,
+                    Path.GetDirectoryName(exePath!) ?? "",
+                    "BrokenMic — Zero-Touch Wireless Phone Microphone for Windows");
+                return true;
+            }
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Creates or removes a native Windows Start Menu shortcut (.lnk) via COM IShellLinkW
+    /// (zero Windows Script Host dependency) so Windows Search finds BrokenMic reliably.
+    /// </summary>
+    public static bool SetStartMenuShortcut(bool enable)
+    {
+        try
+        {
+            string rootLnkPath = GetStartMenuShortcutPath();
+            string folderLnkPath = GetInstallerStartMenuShortcutPath();
+            string folderDir = GetInstallerStartMenuFolderPath();
+
+            if (!enable)
+            {
+                if (File.Exists(rootLnkPath)) File.Delete(rootLnkPath);
+                if (File.Exists(folderLnkPath)) File.Delete(folderLnkPath);
+                if (Directory.Exists(folderDir) && !Directory.EnumerateFileSystemEntries(folderDir).Any())
+                    Directory.Delete(folderDir);
+                return true;
+            }
+
+            string? exePath = Environment.ProcessPath;
+            if (!IsRealAppExecutable(exePath)) return false;
+
+            // Prefer the installer Start Menu folder path if it already exists, otherwise use Programs\BrokenMic.lnk
+            string targetLnk = File.Exists(folderLnkPath) ? folderLnkPath : rootLnkPath;
+            CreateShortcutNative(
+                targetLnk,
+                exePath!,
+                Path.GetDirectoryName(exePath!) ?? "",
+                "BrokenMic — Zero-Touch Wireless Phone Microphone for Windows");
+
+            // Avoid duplicate Start Menu entries
+            string otherLnk = string.Equals(targetLnk, folderLnkPath, StringComparison.OrdinalIgnoreCase)
+                ? rootLnkPath
+                : folderLnkPath;
+            try
+            {
+                if (File.Exists(otherLnk)) File.Delete(otherLnk);
+            }
+            catch { }
+
+            return File.Exists(targetLnk);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    private static void CreateShortcutNative(string shortcutPath, string targetExePath, string workingDirectory, string description)
+    {
+        var dir = Path.GetDirectoryName(shortcutPath);
+        if (!string.IsNullOrWhiteSpace(dir))
+            Directory.CreateDirectory(dir);
+
+        var link = (IShellLinkW)new ShellLinkCom();
+        try
+        {
+            link.SetPath(targetExePath);
+            link.SetWorkingDirectory(workingDirectory);
+            link.SetDescription(description);
+            link.SetIconLocation(targetExePath, 0);
+
+            var file = (IPersistFile)link;
+            file.Save(shortcutPath, false);
+        }
+        finally
+        {
+            Marshal.FinalReleaseComObject(link);
+        }
+    }
+
+    [ComImport]
+    [Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLinkCom { }
+
+    [ComImport]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [Guid("000214F9-0000-0000-C000-000000000046")]
+    private interface IShellLinkW
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszFile, int cchMaxPath, IntPtr pfd, uint fFlags);
+        void GetIDList(out IntPtr ppidl);
+        void SetIDList(IntPtr pidl);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszName, int cchMaxName);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string pszName);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszDir, int cchMaxPath);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string pszDir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszArgs, int cchMaxPath);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string pszArgs);
+        void GetHotkey(out ushort pwHotkey);
+        void SetHotkey(ushort wHotkey);
+        void GetShowCmd(out int piShowCmd);
+        void SetShowCmd(int iShowCmd);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder pszIconPath, int cchIconPath, out int piIcon);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string pszIconPath, int iIcon);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
+        void Resolve(IntPtr hwnd, uint fFlags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
     }
 }

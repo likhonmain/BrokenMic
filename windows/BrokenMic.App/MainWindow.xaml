@@ -426,8 +426,11 @@
 
                                 <Slider x:Name="GainSlider" Style="{StaticResource StudioSlider}"
                                         Minimum="0.2" Maximum="4.0" Value="1.0"
+                                        SmallChange="0.1" LargeChange="0.5"
                                         TickFrequency="0.1" IsSnapToTickEnabled="True"
-                                        ValueChanged="DspSetting_Changed"/>
+                                        IsMoveToPointEnabled="True"
+                                        ValueChanged="DspSetting_Changed"
+                                        Thumb.DragCompleted="GainSlider_DragCompleted"/>
                             </StackPanel>
                         </Border>
 
@@ -497,7 +500,14 @@
                                 <!-- Mint-Tinted Anti-Glare QR Card -->
                                 <Border Grid.Column="0" Background="#EFFBF5" CornerRadius="11" Padding="6"
                                         VerticalAlignment="Center" Margin="0,0,14,0">
-                                    <Image x:Name="QrImage" Width="88" Height="88" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                    <Grid Width="88" Height="88">
+                                        <Image x:Name="QrImage" Width="88" Height="88" RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                                        <TextBlock x:Name="QrFallbackText" Text="Use Copy&#x0a;Pairing Info"
+                                                   Visibility="Collapsed" TextAlignment="Center"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                   FontFamily="{StaticResource FontMono}" FontSize="9.5"
+                                                   Foreground="#070D11" Opacity="0.72"/>
+                                    </Grid>
                                 </Border>
 
                                 <StackPanel Grid.Column="1" VerticalAlignment="Center">

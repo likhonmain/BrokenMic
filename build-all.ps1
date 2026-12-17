@@ -1,5 +1,6 @@
 param(
     [switch]$Release,
+    [switch]$PublishWindows,
     [switch]$SkipAndroid,
     [switch]$SkipWindows,
     [switch]$InstallToDevice,
@@ -10,11 +11,74 @@ $ErrorActionPreference = "Stop"
 $Root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 if (-not $SkipWindows) {
-    $cfg = if ($Release) { "Release" } else { "Debug" }
+    $dotnetCmd = Get-Command dotnet -ErrorAction SilentlyContinue
+    $dotnet = if ($dotnetCmd) { $dotnetCmd.Source } else { "dotnet" }
+    $userDotnet = Join-Path $env:USERPROFILE ".dotnet\dotnet.exe"
+    if (Test-Path $userDotnet) {
+        $dotnet = $userDotnet
+    }
+
+    $cfg = if ($Release -or $PublishWindows) { "Release" } else { "Debug" }
     Write-Host "=== Building BrokenMic Windows ($cfg) ===" -ForegroundColor Cyan
-    dotnet build "$Root\windows\BrokenMic.sln" -c $cfg
+    & $dotnet build "$Root\windows\BrokenMic.sln" -c $cfg
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     Write-Host "=== Running Windows Test Suite ===" -ForegroundColor Cyan
-    dotnet test "$Root\windows\BrokenMic.Tests\BrokenMic.Tests.csproj" -c $cfg --no-build
+    & $dotnet test "$Root\windows\BrokenMic.Tests\BrokenMic.Tests.csproj" -c $cfg --no-build
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+    if ($PublishWindows) {
+        $releaseDir = Join-Path $Root "release"
+        $standaloneStage = Join-Path $Root "windows\BrokenMic.Setup\obj\win_standalone"
+        $portableStage = Join-Path $Root "windows\BrokenMic.Setup\obj\win_portable"
+        $setupAppStage = Join-Path $Root "windows\BrokenMic.Setup\obj\setup_app_stage"
+        $setupOutStage = Join-Path $Root "windows\BrokenMic.Setup\obj\setup_out"
+        $payloadDir = Join-Path $Root "windows\BrokenMic.Setup\Payload"
+        $payloadZip = Join-Path $payloadDir "BrokenMic.zip"
+
+        foreach ($d in @($standaloneStage, $portableStage, $setupAppStage, $setupOutStage)) {
+            if (Test-Path $d) { Remove-Item -Recurse -Force $d }
+        }
+        New-Item -ItemType Directory -Force -Path $releaseDir, $standaloneStage, $portableStage, $setupAppStage, $setupOutStage, $payloadDir | Out-Null
+
+        Write-Host "=== Publishing Windows Standalone Single-File EXE ===" -ForegroundColor Cyan
+        & $dotnet publish "$Root\windows\BrokenMic.App\BrokenMic.App.csproj" `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false `
+            -o $standaloneStage
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        Write-Host "=== Publishing Windows Portable Package ===" -ForegroundColor Cyan
+        & $dotnet publish "$Root\windows\BrokenMic.App\BrokenMic.App.csproj" `
+            -c Release -r win-x64 --self-contained false `
+            -p:DebugType=None -p:DebugSymbols=false `
+            -o $portableStage
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        Write-Host "=== Packaging Windows Installer Payload (Self-Contained Multi-File) ===" -ForegroundColor Cyan
+        & $dotnet publish "$Root\windows\BrokenMic.App\BrokenMic.App.csproj" `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=false -p:DebugType=None -p:DebugSymbols=false `
+            -o $setupAppStage
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        if (Test-Path $payloadZip) { Remove-Item -Force $payloadZip }
+        Compress-Archive -Path "$setupAppStage\*" -DestinationPath $payloadZip -CompressionLevel Optimal
+
+        Write-Host "=== Publishing Windows Setup Installer (BrokenMic-Windows-x64-Setup.exe) ===" -ForegroundColor Cyan
+        & $dotnet publish "$Root\windows\BrokenMic.Setup\BrokenMic.Setup.csproj" `
+            -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true -p:DebugType=None -p:DebugSymbols=false `
+            -o $setupOutStage
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+        Copy-Item (Join-Path $standaloneStage "BrokenMic.exe") (Join-Path $releaseDir "BrokenMic-Windows-x64-Standalone.exe") -Force
+        Compress-Archive -Path "$portableStage\*" -DestinationPath (Join-Path $releaseDir "BrokenMic-Windows-x64-Portable.zip") -Force
+        Copy-Item (Join-Path $setupOutStage "BrokenMic-Setup.exe") (Join-Path $releaseDir "BrokenMic-Windows-x64-Setup.exe") -Force
+
+        Write-Host "Windows Release Assets Ready in $releaseDir" -ForegroundColor Green
+    }
 }
 
 if (-not $SkipAndroid) {

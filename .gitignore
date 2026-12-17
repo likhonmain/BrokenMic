@@ -2,6 +2,7 @@
 release/
 windows/**/bin/
 windows/**/obj/
+windows/BrokenMic.Setup/Payload/
 windows/.nupkg-cache/
 windows/NuGet.Config
 android/.gradle/

@@ -61,6 +61,23 @@ public partial class App : System.Windows.Application
         var config = AppConfig.Load();
         // Keep Windows startup registration automatically synced with config (ON by default since v1.4)
         NativeMethods.SetStartWithWindows(config.StartWithWindows);
+        // Automatically ensure a Start Menu shortcut exists on first run (and keep its path fresh if moved)
+        if (!config.StartMenuShortcutInitialized)
+        {
+            if (NativeMethods.EnsureStartMenuShortcutUpToDate(autoCreateIfFirstRun: true))
+            {
+                config.StartMenuShortcutInitialized = true;
+                config.Save();
+            }
+        }
+        else
+        {
+            NativeMethods.EnsureStartMenuShortcutUpToDate(autoCreateIfFirstRun: false);
+        }
+
+        // Preload QRCoder while the launching executable is guaranteed present on disk
+        _ = Task.Run(BrokenMic.App.MainWindow.PreloadQrAssembly);
+
         _orchestrator = new TransportOrchestrator(config);
 
         _tray = new TrayController(

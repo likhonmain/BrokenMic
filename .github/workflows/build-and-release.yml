@@ -58,10 +58,38 @@ jobs:
             -p:DebugSymbols=false `
             -o release-win-portable
 
+      - name: Publish Self-Contained App Payload for Windows Installer
+        run: |
+          dotnet publish windows/BrokenMic.App/BrokenMic.App.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=false `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o release-win-setup-app
+
+      - name: Build Windows Setup Installer (BrokenMic-Windows-x64-Setup.exe)
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path windows/BrokenMic.Setup/Payload | Out-Null
+          Compress-Archive -Path "release-win-setup-app/*" -DestinationPath "windows/BrokenMic.Setup/Payload/BrokenMic.zip" -CompressionLevel Optimal -Force
+          dotnet publish windows/BrokenMic.Setup/BrokenMic.Setup.csproj `
+            -c Release `
+            -r win-x64 `
+            --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -p:DebugType=None `
+            -p:DebugSymbols=false `
+            -o release-win-setup
+
       - name: Stage Windows Release Assets
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Copy-Item "release-win-setup/BrokenMic-Setup.exe" "dist-windows/BrokenMic-Windows-x64-Setup.exe"
           Copy-Item "release-win-standalone/BrokenMic.exe" "dist-windows/BrokenMic-Windows-x64-Standalone.exe"
           Compress-Archive -Path "release-win-portable/*" -DestinationPath "dist-windows/BrokenMic-Windows-x64-Portable.zip" -Force
           Get-ChildItem dist-windows | Format-Table Name, Length
@@ -156,17 +184,20 @@ jobs:
             Turn any Android phone into a **zero-touch, on-demand wireless microphone** for Windows — without ever breaking your laptop's Wi-Fi or locking out Android apps like Messenger, WhatsApp, or calls.
 
             ### Downloads
-            - **`BrokenMic-Windows-x64-Standalone.exe`** — Single-file Windows x64 app (no .NET install required — just double-click!).
+            - **`BrokenMic-Windows-x64-Setup.exe`** — **Recommended** Windows installer (no .NET install required; installs cleanly to `%LOCALAPPDATA%\Programs\BrokenMic`, creates **Desktop + Start Menu shortcuts**, enables silent tray auto-start, and adds a clean uninstaller).
+            - **`BrokenMic-Windows-x64-Standalone.exe`** — Single-file portable Windows x64 app (no .NET install required; auto-creates a Start Menu shortcut on first run).
             - **`BrokenMic-Windows-x64-Portable.zip`** — Lightweight portable Windows build (requires .NET 8 Desktop Runtime).
-            - **`BrokenMic-Android-${{ env.RELEASE_TAG }}.apk`** — Android 10–16 app + embedded Vector/LSPosed module in a single APK.
+            - **`BrokenMic-Android-${{ env.RELEASE_TAG }}.apk`** — Android 10–16 app + embedded Vector/LSPosed module + Non-Root Setup Assistant in a single APK.
             - **`SHA256SUMS.txt`** — SHA-256 verification checksums.
 
             ### First-Time Setup
-            1. Launch **BrokenMic** on Windows and click **Install VB-CABLE** (1-click) so Discord/Zoom/Meet/OBS receive virtual mic audio on `CABLE Output`.
+            1. Run **`BrokenMic-Windows-x64-Setup.exe`** on Windows (creates Desktop & Start Menu shortcuts automatically) and click **Install** for VB-CABLE (1-click) so Discord/Zoom/Meet/OBS receive virtual mic audio on **`Broken Mic`**.
             2. Install **`BrokenMic-Android-${{ env.RELEASE_TAG }}.apk`** on your Android phone.
-            3. *(Root/LSPosed users)* Enable **BrokenMic** in Vector/LSPosed for **System Framework (`android`)** and tap **Apply 1-Tap KernelSU Root Optimizations** inside the app.
+            3. **Non-root users:** Follow the built-in **Non-Root Setup Assistant** inside the Android app for background Auto On-Demand support.
+               **Root/LSPosed users:** Enable **BrokenMic** in Vector/LSPosed for **System Framework (`android`)** and tap **Apply 1-Tap KernelSU Root Optimizations**.
             4. Flip the **1-Click Master Switch** ON (or use the Quick Settings tile) — your phone automatically discovers and connects to your PC!
           files: |
+            release-assets/BrokenMic-Windows-x64-Setup.exe
             release-assets/BrokenMic-Windows-x64-Standalone.exe
             release-assets/BrokenMic-Windows-x64-Portable.zip
             release-assets/BrokenMic-Android-*.apk
