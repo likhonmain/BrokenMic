@@ -61,7 +61,7 @@ Existing phone-as-mic apps (AudioRelay, WO Mic, AndroidMic, etc.) all suffer fro
 | **Broadcast-Proof Zero-Touch LAN Auto-Discovery** | **✅ Broadcast + `/24` + Wake** | ❌ Manual click | ❌ Manual IP | ⚠️ Basic |
 | **Auto-Appearing Floating Live Voice HUD + Error Alerts** | **✅ PC &amp; Mobile** | ❌ No | ❌ No | ❌ No |
 | **1-Click Master ON/OFF + Instant Multi-Phone Switching** | **✅ First-Wins + Primary + Swap** | ❌ No | ❌ No | ❌ No |
-| **Native Windows Installer + Desktop &amp; Start Menu Shortcuts** | **✅ Setup EXE + Portable** | ✅ Yes | ✅ Yes | ❌ No |
+| **Native Windows Installer + Desktop &amp; Start Menu Shortcuts** | **✅ Setup EXE + MSI + Portable** | ✅ Yes | ✅ Yes | ❌ No |
 | **100% Open Source &amp; Free** | **✅ MIT** | ❌ Closed / Paid | ❌ Closed / Paid | ✅ GPL |
 
 ---
@@ -70,7 +70,7 @@ Existing phone-as-mic apps (AudioRelay, WO Mic, AndroidMic, etc.) all suffer fro
 
 * **Full Non-Root Android 10–16 Support + Setup Assistant:** Auto On-Demand background mic arming, intelligent mic-sharing backoff for non-rooted phones, and a built-in **Non-Root Setup Assistant** (battery optimization, permissions, and Bluetooth pairing checks), while keeping the `<15 ms` LSPosed/KernelSU hook path intact for rooted phones.
 * **Synced Liquid Obsidian + Neon Bio-Lime Design (Windows &amp; Android):** Frameless deep obsidian glass (`#070D11`), Neon Bio-Lime (`#A3FF3C`) &amp; Bio-Teal (`#2DD4BF`) accents, embedded `Plus Jakarta Sans` + `JetBrains Mono` typography, 28-bar 60 fps visualizer on Windows, edge-to-edge aurora Compose UI on Android, and a matching Neon Bio-Lime adaptive Android app icon.
-* **Native Windows Setup Installer (`BrokenMic-Windows-x64-Setup.exe`):** Per-user install to `%LOCALAPPDATA%\Programs\BrokenMic\` (zero admin prompt), automatic **Desktop &amp; Start Menu shortcuts** (native COM `IShellLinkW`), silent tray auto-start ON by default, and clean registration in Windows Installed Apps / Add or Remove Programs. Standalone/portable builds also auto-create a Start Menu shortcut on first launch.
+* **Native Windows Installers (Inno Setup `.exe`, WiX `.msi`) &amp; Self-Contained Portable Edition:** Standard Windows Setup Wizard supporting both All-Users (`Program Files`) and Per-User installs, native `.msi` package with Repair/Modify/Remove, true self-contained Portable `.zip` (zero signing/install required), and full Windows 11 taskbar + resizable `WindowChrome` desktop integration.
 * **Screen-Off Standby Reliability:** TCP + UDP Wake-on-Packet (port `48722`), self-healing 1 s heartbeat flags, and zombie-session `REHELLO_REQUIRED` recovery eliminate Android screen-off / OxygenOS cgroup sleep stalls.
 * **Windows v1.5.0 Control Deck Fixes:**
   * Smooth click-to-point **Microphone Gain slider (`0.2x–4.0x`)** with live thread-safe DSP updates and atomic config persistence.
@@ -170,9 +170,9 @@ Measured directly on real hardware (**Windows 11 25H2** laptop + **OnePlus 15 `C
 ## 🚀 2-Minute Quick Start
 
 ### Step 1 — Windows PC
-1. Download **`BrokenMic-Windows-x64-Setup.exe`** *(recommended — no .NET install needed!)* from the [**Latest Release (v1.5.0)**](https://github.com/likhonmain/BrokenMic/releases/latest) and run it.
-   * Installs cleanly per-user to `%LOCALAPPDATA%\Programs\BrokenMic\`, creates **Desktop &amp; Start Menu shortcuts**, enables silent background auto-start, and adds an uninstaller in Windows Installed Apps.
-   * *(Prefer portable? **`BrokenMic-Windows-x64-Standalone.exe`** also works standalone and auto-creates a Start Menu shortcut on first run; **`BrokenMic-Windows-x64-Portable.zip`** is available for PCs with .NET 8 Desktop Runtime.)*
+1. Download **`BrokenMic-Windows-x64-Setup.exe`** *(recommended — self-contained, no .NET install needed!)* from the [**Latest Release**](https://github.com/likhonmain/BrokenMic/releases/latest) and run it.
+   * Standard Windows Setup Wizard supporting All-Users (`C:\Program Files\BrokenMic`) or Per-User install, Desktop &amp; Start Menu shortcuts with Taskbar pinning support, silent tray auto-start, and a clean uninstaller in Windows Installed Apps.
+   * Also available on the Releases page: **`BrokenMic-Windows-x64.msi`** *(standard Windows Installer MSI with Repair/Modify)* and **`BrokenMic-Windows-x64-Portable.zip`** *(self-contained portable edition — no install, no .NET runtime, and no signing required; keeps settings in `./Data`)*.
 2. When Windows Defender Firewall prompts, allow **Private &amp; Public** networks.
 3. If prompted, click **Install** in the Virtual Microphone banner (installs the free Microsoft-signed VB-CABLE backend once), then click **Rename** to label it **`Broken Mic`**.
 4. In Windows **Settings → System → Sound → Input**, choose **`Broken Mic`** as your default microphone *(leave your **Output** on your normal laptop speakers / earbuds!)*.
@@ -207,7 +207,7 @@ Measured directly on real hardware (**Windows 11 25H2** laptop + **OnePlus 15 `C
 # Build Windows Release + run automated tests + build Android APK
 .\build-all.ps1 -Release
 
-# Build Windows Release + run tests + publish Setup installer, Standalone EXE, and Portable ZIP to release/
+# Build Windows Release + run tests + publish Setup EXE, MSI, and Portable ZIP to release/
 .\build-all.ps1 -Release -PublishWindows -SkipAndroid
 
 # Build and install Android APK directly to a connected ADB device
@@ -217,7 +217,7 @@ Measured directly on real hardware (**Windows 11 25H2** laptop + **OnePlus 15 `C
 ### Automated Releases (GitHub Actions)
 Pushing any version tag (e.g., `git tag v1.5.0 && git push origin v1.5.0`) — or triggering **Build &amp; Release BrokenMic** manually from the **Actions** tab — automatically:
 1. Builds &amp; tests `windows/BrokenMic.sln` on `windows-latest` (`27` automated tests)
-2. Publishes **`BrokenMic-Windows-x64-Setup.exe`** (installer with Desktop &amp; Start Menu shortcuts), **`BrokenMic-Windows-x64-Standalone.exe`**, and **`BrokenMic-Windows-x64-Portable.zip`**
+2. Publishes **`BrokenMic-Windows-x64-Setup.exe`** (Inno Setup installer), **`BrokenMic-Windows-x64.msi`** (WiX Windows Installer), and **`BrokenMic-Windows-x64-Portable.zip`** (self-contained portable archive)
 3. Builds installable **`BrokenMic-Android-v*.apk`** on `ubuntu-latest`
 4. Generates `SHA256SUMS.txt` and publishes everything to the **GitHub Releases** page.
 

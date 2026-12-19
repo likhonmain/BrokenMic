@@ -8,6 +8,7 @@ namespace BrokenMic.App;
 
 internal static class NativeMethods
 {
+    public const string AppUserModelId = "TanvirLikhon.BrokenMic";
     public const int GWL_EXSTYLE = -20;
     public const int WS_EX_TOOLWINDOW = 0x00000080;
     public const int WS_EX_NOACTIVATE = 0x08000000;
@@ -60,11 +61,57 @@ internal static class NativeMethods
     [DllImport("user32.dll", SetLastError = true)]
     public static extern bool DestroyIcon(IntPtr hIcon);
 
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
+    private static extern int SetCurrentProcessExplicitAppUserModelID([MarshalAs(UnmanagedType.LPWStr)] string appId);
+
+    /// <summary>
+    /// Registers an explicit Windows AppUserModelID so Taskbar grouping, Pin to Taskbar,
+    /// Start Menu pinning, and notifications stay bound cleanly to BrokenMic.
+    /// </summary>
+    public static void SetProcessAppUserModelId(string appId = AppUserModelId)
+    {
+        try { _ = SetCurrentProcessExplicitAppUserModelID(appId); }
+        catch { }
+    }
+
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int dwAttribute, ref int pvAttribute, int cbAttribute);
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmExtendFrameIntoClientArea(IntPtr hwnd, ref MARGINS pMarInset);
+
+    public static bool IsWindowsUsingLightTheme()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", false);
+            object? val = key?.GetValue("AppsUseLightTheme");
+            if (val is int i) return i != 0;
+        }
+        catch { }
+        return false;
+    }
+
+    /// <summary>
+    /// Applies native Windows 11 DWM rounded corners, light/dark immersive frame mode, and a matching hairline border
+    /// to a standard resizable WindowChrome window. Safe no-op on Windows 10.
+    /// </summary>
+    public static void ApplyNativeWindowFrame(IntPtr hwnd, bool isLightTheme = false, int? borderColorRef = null)
+    {
+        if (hwnd == IntPtr.Zero) return;
+        try
+        {
+            int darkMode = isLightTheme ? 0 : 1;
+            DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, ref darkMode, sizeof(int));
+
+            int cornerPref = DWMWCP_ROUND;
+            DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
+
+            int borderColor = borderColorRef ?? (isLightTheme ? 0x00E6DFDC : 0x002F2828);
+            DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, ref borderColor, sizeof(int));
+        }
+        catch { }
+    }
 
     /// <summary>
     /// Enables native Windows 11 dark Acrylic/Mica frosted glass backdrop, rounded corners,
@@ -278,6 +325,25 @@ internal static class NativeMethods
             link.SetDescription(description);
             link.SetIconLocation(targetExePath, 0);
 
+            try
+            {
+                if (link is IPropertyStore propStore)
+                {
+                    var key = new PROPERTYKEY(new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), 5);
+                    var pv = PROPVARIANT.FromString(AppUserModelId);
+                    try
+                    {
+                        propStore.SetValue(ref key, ref pv);
+                        propStore.Commit();
+                    }
+                    finally
+                    {
+                        pv.Clear();
+                    }
+                }
+            }
+            catch { }
+
             var file = (IPersistFile)link;
             file.Save(shortcutPath, false);
         }
@@ -314,5 +380,52 @@ internal static class NativeMethods
         void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string pszPathRel, uint dwReserved);
         void Resolve(IntPtr hwnd, uint fFlags);
         void SetPath([MarshalAs(UnmanagedType.LPWStr)] string pszFile);
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct PROPERTYKEY
+    {
+        public Guid fmtid;
+        public uint pid;
+        public PROPERTYKEY(Guid guid, uint id) { fmtid = guid; pid = id; }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PROPVARIANT
+    {
+        public ushort vt;
+        public ushort wReserved1;
+        public ushort wReserved2;
+        public ushort wReserved3;
+        public IntPtr p;
+        public IntPtr p2;
+
+        public static PROPVARIANT FromString(string value) => new()
+        {
+            vt = 31, // VT_LPWSTR
+            p = Marshal.StringToCoTaskMemUni(value)
+        };
+
+        public void Clear()
+        {
+            if (vt == 31 && p != IntPtr.Zero)
+            {
+                Marshal.FreeCoTaskMem(p);
+                p = IntPtr.Zero;
+            }
+            vt = 0;
+        }
+    }
+
+    [ComImport]
+    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+    private interface IPropertyStore
+    {
+        int GetCount(out uint cProps);
+        int GetAt(uint iProp, out PROPERTYKEY pkey);
+        int GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+        int SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
+        int Commit();
     }
 }

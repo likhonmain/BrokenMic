@@ -1,0 +1,85 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui"
+     xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+
+  <Package Name="BrokenMic"
+           Manufacturer="Tanvir Ahamed Likhon"
+           Version="$(var.ProductVersion)"
+           UpgradeCode="6A1D8E45-7B3C-4F19-8E52-3C9A2D71B8F4"
+           Scope="perMachine">
+
+    <SummaryInformation Description="BrokenMic — Zero-Touch Wireless Phone Microphone for Windows"
+                        Manufacturer="Tanvir Ahamed Likhon" />
+
+    <MajorUpgrade DowngradeErrorMessage="A newer version of [ProductName] is already installed."
+                  AllowSameVersionUpgrades="yes" />
+
+    <MediaTemplate EmbedCab="yes" CompressionLevel="high" />
+
+    <Icon Id="BrokenMicIcon.ico" SourceFile="$(var.IconPath)" />
+    <Property Id="ARPPRODUCTICON" Value="BrokenMicIcon.ico" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/likhonmain/BrokenMic" />
+    <Property Id="ARPHELPLINK" Value="https://github.com/likhonmain/BrokenMic/issues" />
+
+    <!-- Gracefully close any running tray instance during install/upgrade/uninstall -->
+    <util:CloseApplication Id="CloseBrokenMic"
+                           Target="BrokenMic.exe"
+                           CloseMessage="yes"
+                           TerminateProcess="1"
+                           RebootPrompt="no" />
+
+    <ui:WixUI Id="WixUI_InstallDir" InstallDirectory="INSTALLFOLDER" />
+    <WixVariable Id="WixUILicenseRtf" Value="$(var.LicenseRtf)" />
+
+    <StandardDirectory Id="ProgramFiles6432Folder">
+      <Directory Id="INSTALLFOLDER" Name="BrokenMic" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="ProgramMenuFolder">
+      <Directory Id="ApplicationProgramsFolder" Name="BrokenMic" />
+    </StandardDirectory>
+
+    <StandardDirectory Id="DesktopFolder" />
+
+    <ComponentGroup Id="AppFiles" Directory="INSTALLFOLDER">
+      <Files Include="$(var.PublishDir)\**" />
+    </ComponentGroup>
+
+    <ComponentGroup Id="ShortcutsAndIntegration">
+      <Component Id="StartMenuShortcutComponent" Directory="ApplicationProgramsFolder" Guid="A14C22D1-5E1B-4C02-9A04-182D4A6C90E1">
+        <Shortcut Id="StartMenuShortcut"
+                  Name="BrokenMic"
+                  Description="Zero-Touch Wireless Phone Microphone for Windows"
+                  Target="[INSTALLFOLDER]BrokenMic.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="BrokenMicIcon.ico">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="TanvirLikhon.BrokenMic" />
+        </Shortcut>
+        <RemoveFolder Id="RemoveApplicationProgramsFolder" On="uninstall" />
+        <RegistryValue Root="HKCU" Key="Software\TanvirLikhon\BrokenMic" Name="StartMenuShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+
+      <Component Id="DesktopShortcutComponent" Directory="DesktopFolder" Guid="B25D33E2-6F2C-4D13-AB15-293E5B7DA1F2">
+        <Shortcut Id="DesktopShortcut"
+                  Name="BrokenMic"
+                  Description="Zero-Touch Wireless Phone Microphone for Windows"
+                  Target="[INSTALLFOLDER]BrokenMic.exe"
+                  WorkingDirectory="INSTALLFOLDER"
+                  Icon="BrokenMicIcon.ico">
+          <ShortcutProperty Key="System.AppUserModel.ID" Value="TanvirLikhon.BrokenMic" />
+        </Shortcut>
+        <RegistryValue Root="HKCU" Key="Software\TanvirLikhon\BrokenMic" Name="DesktopShortcut" Type="integer" Value="1" KeyPath="yes" />
+      </Component>
+
+      <Component Id="AutoStartComponent" Directory="INSTALLFOLDER" Guid="C36E44F3-7A3D-4E24-BC26-3A4F6C8EB203">
+        <RegistryValue Root="HKCU" Key="Software\Microsoft\Windows\CurrentVersion\Run" Name="BrokenMic" Type="string" Value="&quot;[INSTALLFOLDER]BrokenMic.exe&quot; --minimized" KeyPath="yes" />
+      </Component>
+    </ComponentGroup>
+
+    <Feature Id="MainApplication" Title="BrokenMic" Level="1">
+      <ComponentGroupRef Id="AppFiles" />
+      <ComponentGroupRef Id="ShortcutsAndIntegration" />
+    </Feature>
+
+  </Package>
+</Wix>

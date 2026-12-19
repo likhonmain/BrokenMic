@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: 'Optional release tag (e.g. v1.0.4) to publish a GitHub Release manually'
+        description: 'Optional release tag (e.g. v1.5.1) to publish a GitHub Release manually'
         required: false
         default: ''
 
@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build & Test Windows App (.NET 8)
+    name: Build, Test & Package Windows (.exe, .msi, Portable)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -29,36 +29,54 @@ jobs:
         with:
           dotnet-version: '8.0.x'
 
+      - name: Install WiX Toolset v5 & Verify Inno Setup 6
+        shell: pwsh
+        run: |
+          $dotnetTools = Join-Path $env:USERPROFILE ".dotnet\tools"
+          $env:PATH = "$dotnetTools;$env:PATH"
+          $dotnetTools | Out-File -FilePath $env:GITHUB_PATH -Append
+          dotnet tool install --global wix --version 5.0.2
+          wix --version
+          wix extension add -g WixToolset.UI.wixext/5.0.2
+          wix extension add -g WixToolset.Util.wixext/5.0.2
+
+          $iscc = @(
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe",
+            "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe"
+          ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $iscc) {
+            choco install innosetup -y --no-progress
+            $iscc = @(
+              "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+              "C:\Program Files\Inno Setup 6\ISCC.exe"
+            ) | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $iscc) { throw "Inno Setup 6 (ISCC.exe) not found." }
+          Write-Host "Found ISCC: $iscc"
+          "ISCC_PATH=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append
+
       - name: Restore & Build Solution (Release)
         run: dotnet build windows/BrokenMic.sln -c Release
 
       - name: Run Automated Test Suite
         run: dotnet test windows/BrokenMic.Tests/BrokenMic.Tests.csproj -c Release --no-build --logger "console;verbosity=normal"
 
-      - name: Publish Standalone Single-File BrokenMic.exe (Self-Contained win-x64)
+      - name: Resolve Numeric App Version
+        shell: pwsh
         run: |
-          dotnet publish windows/BrokenMic.App/BrokenMic.App.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained true `
-            -p:PublishSingleFile=true `
-            -p:IncludeNativeLibrariesForSelfExtract=true `
-            -p:EnableCompressionInSingleFile=true `
-            -p:DebugType=None `
-            -p:DebugSymbols=false `
-            -o release-win-standalone
+          $rawTag = "${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || (startsWith(github.ref, 'refs/tags/v') && github.ref_name || '') }}"
+          if ($rawTag -match '^v?(\d+\.\d+\.\d+)') {
+            $ver = $Matches[1]
+          } else {
+            [xml]$csproj = Get-Content "windows/BrokenMic.App/BrokenMic.App.csproj"
+            $ver = ($csproj.Project.PropertyGroup | ForEach-Object { $_.Version } | Where-Object { $_ } | Select-Object -First 1)
+            if ([string]::IsNullOrWhiteSpace($ver)) { $ver = "1.5.0" }
+          }
+          Write-Host "Using Windows Package Version: $ver"
+          "APP_VERSION=$ver" | Out-File -FilePath $env:GITHUB_ENV -Append
 
-      - name: Publish Slim Portable Package (Framework-Dependent win-x64)
-        run: |
-          dotnet publish windows/BrokenMic.App/BrokenMic.App.csproj `
-            -c Release `
-            -r win-x64 `
-            --self-contained false `
-            -p:DebugType=None `
-            -p:DebugSymbols=false `
-            -o release-win-portable
-
-      - name: Publish Self-Contained App Payload for Windows Installer
+      - name: Publish Self-Contained App Payload (for EXE & MSI Installers)
         run: |
           dotnet publish windows/BrokenMic.App/BrokenMic.App.csproj `
             -c Release `
@@ -67,14 +85,12 @@ jobs:
             -p:PublishSingleFile=false `
             -p:DebugType=None `
             -p:DebugSymbols=false `
-            -o release-win-setup-app
+            -o release-win-app
 
-      - name: Build Windows Setup Installer (BrokenMic-Windows-x64-Setup.exe)
+      - name: Build Self-Contained Portable Edition (Zero Signing / Zero Install)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path windows/BrokenMic.Setup/Payload | Out-Null
-          Compress-Archive -Path "release-win-setup-app/*" -DestinationPath "windows/BrokenMic.Setup/Payload/BrokenMic.zip" -CompressionLevel Optimal -Force
-          dotnet publish windows/BrokenMic.Setup/BrokenMic.Setup.csproj `
+          dotnet publish windows/BrokenMic.App/BrokenMic.App.csproj `
             -c Release `
             -r win-x64 `
             --self-contained true `
@@ -83,16 +99,63 @@ jobs:
             -p:EnableCompressionInSingleFile=true `
             -p:DebugType=None `
             -p:DebugSymbols=false `
-            -o release-win-setup
+            -o release-win-portable
 
-      - name: Stage Windows Release Assets
+          Set-Content -Path "release-win-portable/portable.mode" -Value "Portable mode enabled: settings stay inside ./Data." -Encoding UTF8
+          @(
+            "BrokenMic v$env:APP_VERSION - Portable Edition (Windows x64, Self-Contained)"
+            "========================================================================"
+            "- No installation, no .NET runtime download, and no signing required."
+            "- Extract this folder anywhere and run BrokenMic.exe directly."
+            "- Because 'portable.mode' is present next to BrokenMic.exe, your config is"
+            "  stored locally in './Data' without modifying Windows Registry or"
+            "  Start Menu entries automatically."
+          ) | Set-Content -Path "release-win-portable/README-Portable.txt" -Encoding UTF8
+
+          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
+          Compress-Archive -Path "release-win-portable/*" -DestinationPath "dist-windows/BrokenMic-Windows-x64-Portable.zip" -CompressionLevel Optimal -Force
+
+      - name: Build Standard Windows Setup Installer (Inno Setup .exe)
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist-windows | Out-Null
-          Copy-Item "release-win-setup/BrokenMic-Setup.exe" "dist-windows/BrokenMic-Windows-x64-Setup.exe"
-          Copy-Item "release-win-standalone/BrokenMic.exe" "dist-windows/BrokenMic-Windows-x64-Standalone.exe"
-          Compress-Archive -Path "release-win-portable/*" -DestinationPath "dist-windows/BrokenMic-Windows-x64-Portable.zip" -Force
-          Get-ChildItem dist-windows | Format-Table Name, Length
+          $stageAbs = (Resolve-Path "release-win-app").Path
+          $distAbs = (Resolve-Path "dist-windows").Path
+          $built = $false
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            & "$env:ISCC_PATH" `
+              "/DMyAppVersion=$env:APP_VERSION" `
+              "/DSourceDir=$stageAbs" `
+              "/DOutputDir=$distAbs" `
+              "/DOutputBaseFilename=BrokenMic-Windows-x64-Setup" `
+              "windows/installer/BrokenMic.iss"
+            if ($LASTEXITCODE -eq 0) { $built = $true; break }
+            Write-Warning "ISCC attempt $attempt failed; retrying in 2s..."
+            Start-Sleep -Seconds 2
+          }
+          if (-not $built) { exit 1 }
+
+      - name: Build Standard Windows Installer (WiX v5 .msi)
+        shell: pwsh
+        run: |
+          $stageAbs = (Resolve-Path "release-win-app").Path
+          $iconAbs = (Resolve-Path "windows/BrokenMic.App/Assets/BrokenMic.ico").Path
+          $licAbs = (Resolve-Path "windows/installer/License.rtf").Path
+          wix build `
+            -arch x64 `
+            -pdbtype none `
+            -ext WixToolset.UI.wixext `
+            -ext WixToolset.Util.wixext `
+            -d "ProductVersion=$env:APP_VERSION" `
+            -d "PublishDir=$stageAbs" `
+            -d "IconPath=$iconAbs" `
+            -d "LicenseRtf=$licAbs" `
+            -o "dist-windows/BrokenMic-Windows-x64.msi" `
+            "windows/installer/BrokenMic.wxs"
+
+      - name: Inspect Staged Windows Release Assets
+        shell: pwsh
+        run: |
+          Get-ChildItem dist-windows | Select-Object Name, @{N="SizeMB";E={[math]::Round($_.Length/1MB,2)}} | Format-Table -AutoSize
 
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
@@ -108,7 +171,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Setup JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
           java-version: '17'
@@ -143,7 +206,7 @@ jobs:
   publish-release:
     name: Publish GitHub Release
     needs: [ build-windows, build-android ]
-    if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
+    if: (github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v'))) || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
@@ -164,7 +227,15 @@ jobs:
       - name: Rename Versioned Assets & Generate SHA256SUMS
         shell: bash
         run: |
-          TAG="${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || github.ref_name }}"
+          INPUT_TAG="${{ github.event_name == 'workflow_dispatch' && inputs.release_tag || '' }}"
+          if [ -n "$INPUT_TAG" ]; then
+            TAG="$INPUT_TAG"
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+            TAG="${{ github.ref_name }}"
+          else
+            VER=$(sed -n 's/.*<Version>\([^<]*\)<\/Version>.*/\1/p' windows/BrokenMic.App/BrokenMic.App.csproj | head -n 1 | tr -d '[:space:]')
+            TAG="v${VER:-1.6.0}"
+          fi
           echo "RELEASE_TAG=$TAG" >> "$GITHUB_ENV"
           cd release-assets
           mv BrokenMic-Android.apk "BrokenMic-Android-${TAG}.apk"
@@ -176,7 +247,11 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
           name: BrokenMic ${{ env.RELEASE_TAG }}
+          make_latest: true
+          overwrite_files: true
+          fail_on_unmatched_files: true
           generate_release_notes: true
           body: |
             ## BrokenMic ${{ env.RELEASE_TAG }}
@@ -184,21 +259,21 @@ jobs:
             Turn any Android phone into a **zero-touch, on-demand wireless microphone** for Windows — without ever breaking your laptop's Wi-Fi or locking out Android apps like Messenger, WhatsApp, or calls.
 
             ### Downloads
-            - **`BrokenMic-Windows-x64-Setup.exe`** — **Recommended** Windows installer (no .NET install required; installs cleanly to `%LOCALAPPDATA%\Programs\BrokenMic`, creates **Desktop + Start Menu shortcuts**, enables silent tray auto-start, and adds a clean uninstaller).
-            - **`BrokenMic-Windows-x64-Standalone.exe`** — Single-file portable Windows x64 app (no .NET install required; auto-creates a Start Menu shortcut on first run).
-            - **`BrokenMic-Windows-x64-Portable.zip`** — Lightweight portable Windows build (requires .NET 8 Desktop Runtime).
+            - **`BrokenMic-Windows-x64-Setup.exe`** — **Recommended** standard Windows 11/10 x64 installer (self-contained, no .NET install required; Inno Setup wizard supporting All-Users `Program Files` or Per-User install, Desktop + Start Menu shortcuts with taskbar pinning support, silent tray auto-start, and clean uninstaller).
+            - **`BrokenMic-Windows-x64.msi`** — Standard Windows Installer `.msi` package (self-contained, per-machine `Program Files` install with Repair/Modify/Remove in Windows Installed Apps and `msiexec` support).
+            - **`BrokenMic-Windows-x64-Portable.zip`** — True self-contained portable edition (no install, no .NET runtime, and no signing required; keeps settings locally inside `./Data`).
             - **`BrokenMic-Android-${{ env.RELEASE_TAG }}.apk`** — Android 10–16 app + embedded Vector/LSPosed module + Non-Root Setup Assistant in a single APK.
             - **`SHA256SUMS.txt`** — SHA-256 verification checksums.
 
             ### First-Time Setup
-            1. Run **`BrokenMic-Windows-x64-Setup.exe`** on Windows (creates Desktop & Start Menu shortcuts automatically) and click **Install** for VB-CABLE (1-click) so Discord/Zoom/Meet/OBS receive virtual mic audio on **`Broken Mic`**.
+            1. Install **`BrokenMic-Windows-x64-Setup.exe`** (or **`.msi`** / **`Portable.zip`**) on Windows and click **Install** for VB-CABLE (1-click) so Discord/Zoom/Meet/OBS receive virtual mic audio on **`Broken Mic`**.
             2. Install **`BrokenMic-Android-${{ env.RELEASE_TAG }}.apk`** on your Android phone.
             3. **Non-root users:** Follow the built-in **Non-Root Setup Assistant** inside the Android app for background Auto On-Demand support.
                **Root/LSPosed users:** Enable **BrokenMic** in Vector/LSPosed for **System Framework (`android`)** and tap **Apply 1-Tap KernelSU Root Optimizations**.
             4. Flip the **1-Click Master Switch** ON (or use the Quick Settings tile) — your phone automatically discovers and connects to your PC!
           files: |
             release-assets/BrokenMic-Windows-x64-Setup.exe
-            release-assets/BrokenMic-Windows-x64-Standalone.exe
+            release-assets/BrokenMic-Windows-x64.msi
             release-assets/BrokenMic-Windows-x64-Portable.zip
             release-assets/BrokenMic-Android-*.apk
             release-assets/SHA256SUMS.txt

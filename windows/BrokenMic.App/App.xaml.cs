@@ -1,6 +1,7 @@
 using System.Threading;
 using System.Windows;
 using System.Windows.Interop;
+using BrokenMic.App.Services;
 using BrokenMic.Core.Config;
 using BrokenMic.Core.Protocol;
 using BrokenMic.Core.Transports;
@@ -18,6 +19,7 @@ public partial class App : System.Windows.Application
     private CancellationTokenSource? _wakeCts;
 
     private TransportOrchestrator? _orchestrator;
+    private ThemeManager? _themeManager;
     private TrayController? _tray;
     private MainWindow? _mainWindow;
     private LiveHudWindow? _hudWindow;
@@ -26,6 +28,7 @@ public partial class App : System.Windows.Application
     protected override async void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
+        NativeMethods.SetProcessAppUserModelId();
 
         DispatcherUnhandledException += (_, args) =>
         {
@@ -59,20 +62,25 @@ public partial class App : System.Windows.Application
         StartWakeListener(_wakeCts.Token);
 
         var config = AppConfig.Load();
-        // Keep Windows startup registration automatically synced with config (ON by default since v1.4)
-        NativeMethods.SetStartWithWindows(config.StartWithWindows);
-        // Automatically ensure a Start Menu shortcut exists on first run (and keep its path fresh if moved)
-        if (!config.StartMenuShortcutInitialized)
+        _themeManager = new ThemeManager();
+        _themeManager.ApplyFromConfig(config);
+        if (!AppConfig.IsPortableMode)
         {
-            if (NativeMethods.EnsureStartMenuShortcutUpToDate(autoCreateIfFirstRun: true))
+            // Keep Windows startup registration automatically synced with config (ON by default since v1.4)
+            NativeMethods.SetStartWithWindows(config.StartWithWindows);
+            // Automatically ensure a Start Menu shortcut exists on first run (and keep its path fresh if moved)
+            if (!config.StartMenuShortcutInitialized)
             {
-                config.StartMenuShortcutInitialized = true;
-                config.Save();
+                if (NativeMethods.EnsureStartMenuShortcutUpToDate(autoCreateIfFirstRun: true))
+                {
+                    config.StartMenuShortcutInitialized = true;
+                    config.Save();
+                }
             }
-        }
-        else
-        {
-            NativeMethods.EnsureStartMenuShortcutUpToDate(autoCreateIfFirstRun: false);
+            else
+            {
+                NativeMethods.EnsureStartMenuShortcutUpToDate(autoCreateIfFirstRun: false);
+            }
         }
 
         // Preload QRCoder while the launching executable is guaranteed present on disk
@@ -89,8 +97,10 @@ public partial class App : System.Windows.Application
         _hudWindow = new LiveHudWindow(_orchestrator);
         _mainWindow = new MainWindow(
             _orchestrator,
+            _themeManager,
             toast: (t, m, err) => _tray.ShowAlertToast(t, m, err),
-            quickBanner: (title, sub, state) => _hudWindow.ShowQuickBanner(title, sub, state));
+            quickBanner: (title, sub, state) => _hudWindow.ShowQuickBanner(title, sub, state),
+            exitApp: () => Dispatcher.BeginInvoke(ExitCleanly));
 
         // Dedicated message-only HWND for always-active global hotkeys (Ctrl+Alt+P / M / B)
         // Works 100% reliably even when BrokenMic starts minimized in tray, without interfering with DWM Acrylic!
@@ -172,13 +182,13 @@ public partial class App : System.Windows.Application
     private void ShowDashboard()
     {
         if (_mainWindow == null) return;
-        _mainWindow.PositionWindowForDisplay();
+        _mainWindow.EnsureInitialPosition();
         _mainWindow.Show();
         if (_mainWindow.WindowState == WindowState.Minimized)
-            _mainWindow.WindowState = WindowState.Normal;
+            _mainWindow.WindowState = _orchestrator?.Config.WindowMaximized == true
+                ? WindowState.Maximized
+                : WindowState.Normal;
         _mainWindow.Activate();
-        _mainWindow.Topmost = true;
-        _mainWindow.Topmost = false;
         _mainWindow.Focus();
         if (_orchestrator != null)
             _mainWindow.UpdateFromSnapshot(_orchestrator.GetSnapshot());
@@ -258,6 +268,7 @@ public partial class App : System.Windows.Application
         _hudWindow?.Close();
         _mainWindow?.ForceExit();
         _orchestrator?.Dispose();
+        _themeManager?.Dispose();
         _tray?.Dispose();
         _singleInstanceMutex?.Dispose();
         Shutdown();

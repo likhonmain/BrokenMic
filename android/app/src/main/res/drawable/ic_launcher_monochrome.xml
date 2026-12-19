@@ -4,17 +4,41 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+
+    <!-- Android 13+ Material You Monochrome Silhouette for Option 4 Porcelain Ceramic -->
     <path
-        android:pathData="M46.5,38 A7.5,7.5 0 0,1 61.5,38 L61.5,53.5 A7.5,7.5 0 0,1 46.5,53.5 Z"
-        android:fillColor="#FFFFFF" />
+        android:fillColor="#FF000000"
+        android:fillAlpha="0.55"
+        android:pathData="M23.98,45.64 A1.9,1.9 0 0,1 25.88,47.54 V57.42 A1.9,1.9 0 0,1 22.08,57.42 V47.54 A1.9,1.9 0 0,1 23.98,45.64 Z" />
     <path
-        android:pathData="M39.5,52 A14.5,14.5 0 0,0 68.5,52"
-        android:strokeWidth="3.6"
-        android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round" />
+        android:fillColor="#FF000000"
+        android:fillAlpha="0.72"
+        android:pathData="M30.82,38.80 A1.9,1.9 0 0,1 32.72,40.70 V64.26 A1.9,1.9 0 0,1 28.92,64.26 V40.70 A1.9,1.9 0 0,1 30.82,38.80 Z" />
     <path
-        android:pathData="M54,66.5 L54,75 M45,75.5 L63,75.5"
-        android:strokeWidth="3.6"
-        android:strokeColor="#FFFFFF"
-        android:strokeLineCap="round" />
+        android:fillColor="#FF000000"
+        android:fillAlpha="0.72"
+        android:pathData="M77.18,38.80 A1.9,1.9 0 0,1 79.08,40.70 V64.26 A1.9,1.9 0 0,1 75.28,64.26 V40.70 A1.9,1.9 0 0,1 77.18,38.80 Z" />
+    <path
+        android:fillColor="#FF000000"
+        android:fillAlpha="0.55"
+        android:pathData="M84.02,45.64 A1.9,1.9 0 0,1 85.92,47.54 V57.42 A1.9,1.9 0 0,1 82.12,57.42 V47.54 A1.9,1.9 0 0,1 84.02,45.64 Z" />
+
+    <!-- Studio Microphone Capsule -->
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M41.08,35.76 A12.92,12.92 0 0,1 66.92,35.76 V49.44 A12.92,12.92 0 0,1 41.08,49.44 Z" />
+
+    <!-- Cradle & Stand -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M34.24,49.44 V50.96 A19.76,19.76 0 0,0 73.76,50.96 V49.44"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.32" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M54,70.72 V82.88 M41.84,83.64 H66.16"
+        android:strokeColor="#FF000000"
+        android:strokeLineCap="round"
+        android:strokeWidth="5.32" />
 </vector>

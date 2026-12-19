@@ -29,7 +29,13 @@ public sealed class AppConfig
     public bool EnableUsbAdbBridge { get; set; } = true;
     public bool EnableLanDiscovery { get; set; } = true;
     public bool EnableFloatingHud { get; set; } = true;
-    public bool DockNearTray { get; set; } = true;
+    public bool DockNearTray { get; set; } = false;
+    public bool CloseToTray { get; set; } = true;
+    public double? WindowLeft { get; set; } = null;
+    public double? WindowTop { get; set; } = null;
+    public double? WindowWidth { get; set; } = null;
+    public double? WindowHeight { get; set; } = null;
+    public bool WindowMaximized { get; set; } = false;
     public bool StartWithWindows { get; set; } = true;
     public bool AutoStartInitialized { get; set; } = false;
     public bool StartMenuShortcutInitialized { get; set; } = false;
@@ -37,13 +43,27 @@ public sealed class AppConfig
     public double HudLeft { get; set; } = double.NaN;
     public double HudTop { get; set; } = double.NaN;
 
+    // Appearance Studio preferences (default: Adaptive OS Light/Dark + bundled Clean Sans)
+    public string ThemeId { get; set; } = "system";
+    public string FontId { get; set; } = "clean_sans";
+    public string AccentHex { get; set; } = "";
+
     [System.Text.Json.Serialization.JsonIgnore]
     public bool DisablePersistence { get; set; } = false;
 
-    public static string ConfigPath => Path.Combine(
-        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
-        "BrokenMic",
-        "config.json");
+    /// <summary>
+    /// True when running from the self-contained Portable archive (marker file <c>portable.mode</c> next to the executable).
+    /// Portable mode stores settings locally in <c>./Data</c> and skips automatic Registry/Start Menu modifications.
+    /// </summary>
+    public static bool IsPortableMode =>
+        File.Exists(Path.Combine(AppContext.BaseDirectory, "portable.mode"));
+
+    public static string ConfigPath => IsPortableMode
+        ? Path.Combine(AppContext.BaseDirectory, "Data", "config.json")
+        : Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+            "BrokenMic",
+            "config.json");
 
     public static AppConfig Load()
     {
@@ -68,12 +88,47 @@ public sealed class AppConfig
                             : Math.Clamp(cfg.InputGain, 0.2f, 4.0f);
                         changed = true;
                     }
+                    if (cfg.WindowLeft.HasValue && (double.IsNaN(cfg.WindowLeft.Value) || double.IsInfinity(cfg.WindowLeft.Value)))
+                    {
+                        cfg.WindowLeft = null;
+                        changed = true;
+                    }
+                    if (cfg.WindowTop.HasValue && (double.IsNaN(cfg.WindowTop.Value) || double.IsInfinity(cfg.WindowTop.Value)))
+                    {
+                        cfg.WindowTop = null;
+                        changed = true;
+                    }
+                    if (cfg.WindowWidth.HasValue && (double.IsNaN(cfg.WindowWidth.Value) || double.IsInfinity(cfg.WindowWidth.Value) || cfg.WindowWidth.Value < 400))
+                    {
+                        cfg.WindowWidth = null;
+                        changed = true;
+                    }
+                    if (cfg.WindowHeight.HasValue && (double.IsNaN(cfg.WindowHeight.Value) || double.IsInfinity(cfg.WindowHeight.Value) || cfg.WindowHeight.Value < 360))
+                    {
+                        cfg.WindowHeight = null;
+                        changed = true;
+                    }
                     // Migrate pre-v1.4 configs once so StartWithWindows defaults ON automatically,
-                    // while still respecting any manual opt-out afterward.
+                    // while still respecting any manual opt-out afterward (and stay OFF by default in portable mode).
                     if (!cfg.AutoStartInitialized)
                     {
-                        cfg.StartWithWindows = true;
+                        cfg.StartWithWindows = !IsPortableMode;
                         cfg.AutoStartInitialized = true;
+                        changed = true;
+                    }
+                    if (string.IsNullOrWhiteSpace(cfg.ThemeId))
+                    {
+                        cfg.ThemeId = "system";
+                        changed = true;
+                    }
+                    if (string.IsNullOrWhiteSpace(cfg.FontId))
+                    {
+                        cfg.FontId = "clean_sans";
+                        changed = true;
+                    }
+                    if (cfg.AccentHex == null)
+                    {
+                        cfg.AccentHex = "";
                         changed = true;
                     }
                     if (changed) cfg.Save();
@@ -85,7 +140,7 @@ public sealed class AppConfig
 
         var fresh = new AppConfig
         {
-            StartWithWindows = true,
+            StartWithWindows = !IsPortableMode,
             AutoStartInitialized = true
         };
         fresh.Save();
@@ -99,6 +154,10 @@ public sealed class AppConfig
         {
             try
             {
+                if (WindowLeft.HasValue && (double.IsNaN(WindowLeft.Value) || double.IsInfinity(WindowLeft.Value))) WindowLeft = null;
+                if (WindowTop.HasValue && (double.IsNaN(WindowTop.Value) || double.IsInfinity(WindowTop.Value))) WindowTop = null;
+                if (WindowWidth.HasValue && (double.IsNaN(WindowWidth.Value) || double.IsInfinity(WindowWidth.Value))) WindowWidth = null;
+                if (WindowHeight.HasValue && (double.IsNaN(WindowHeight.Value) || double.IsInfinity(WindowHeight.Value))) WindowHeight = null;
                 var dir = Path.GetDirectoryName(ConfigPath);
                 if (!string.IsNullOrEmpty(dir))
                     Directory.CreateDirectory(dir);

@@ -76,6 +76,19 @@ class PrefsManager(context: Context) {
         get() = prefs.getBoolean("root_detected_cached", false)
         set(v) = prefs.edit().putBoolean("root_detected_cached", v).apply()
 
+    // Appearance Studio preferences (default: Adaptive Light/Dark + bundled Clean Sans)
+    var themeId: String
+        get() = prefs.getString("theme_id", "system") ?: "system"
+        set(v) = prefs.edit().putString("theme_id", v.ifBlank { "system" }).apply()
+
+    var fontId: String
+        get() = prefs.getString("font_id", "clean_sans") ?: "clean_sans"
+        set(v) = prefs.edit().putString("font_id", v.ifBlank { "clean_sans" }).apply()
+
+    var accentHex: String
+        get() = prefs.getString("accent_hex", "") ?: ""
+        set(v) = prefs.edit().putString("accent_hex", v.trim()).apply()
+
     fun applyPairingJson(jsonStr: String): Boolean {
         return try {
             val obj = JSONObject(jsonStr.trim())
